@@ -4,6 +4,8 @@
   "font_style": "SemiLight Condensed",
   "cap_px": 36,
   "screen": false,
+  "animation": "cat_anim",
+  "animate_after_s": 10,
   "apps": [
     {
       "name": "Claude",

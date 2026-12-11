@@ -80,6 +80,46 @@ def plan_chunks(raw, oraw):
         erase |= grow
 
 
+def upload_plan(data, old=None, flash=None):
+    """What upload_fast(data, old=old, flash=flash) sends: (raw, chunk indexes, erased sectors).
+    raw is the image cut to its frames and padded to whole chunks: from flash when it is known, so
+    the padding writes what is there already, else with 0xFF."""
+    L.check_bin(data)
+    n = data[0]
+    raw = data[:L.HEADER + L.FRAME_BYTES * n]
+    nbytes = -(-len(raw) // CHUNK) * CHUNK
+    oraw = None
+    if flash is not None:
+        if len(flash) < nbytes:
+            raise ValueError(f"flash holds {len(flash)} bytes, the image needs {nbytes}")
+        oraw = flash[:nbytes]
+        raw = raw + flash[len(raw):nbytes]
+    else:
+        if old is not None and old[0] == n and len(old) >= len(raw):
+            oraw = old[:len(raw)] + b"\xff" * (nbytes - len(raw))
+        raw = raw + b"\xff" * (nbytes - len(raw))
+    send, erase = plan_chunks(raw, oraw)
+    return raw, send, erase
+
+
+# Bytes 4088..4095: the part of sector 0 in the chunk that holds sector 1's first word (4096 is not a
+# multiple of 28, so that chunk crosses the boundary).
+SEAM = (SECTOR // CHUNK * CHUNK, SECTOR)
+
+
+def white_seam(data):
+    """data with the SEAM bytes white (0xFF).
+    The frame count is byte 0 of sector 0, so changing it erases sector 0 (the firmware erases a
+    sector when a write reaches its first word). The chunk that ends sector 0 also holds sector 1's
+    first word: sending it erases sector 1, whose last chunk erases sector 2, and so on up to
+    sector 7, which starts on a chunk boundary (7 * 4096 = 1024 * 28): 7 sectors, ~1017 chunks,
+    15 s over 2.4G (measured 2026-12-12). With the SEAM white that chunk need not be sent (erased
+    flash is white already), so a switch rewrites sector 0 alone: ~140 chunks, ~2 s.
+    On screen the SEAM is 4 pixels of frame 1: row 7, x 236..239."""
+    lo, hi = SEAM
+    return data[:lo] + b"\xff" * (hi - lo) + data[hi:]
+
+
 class HidIO:
     """Overlapped HID handle with timeouts."""
 
@@ -270,7 +310,7 @@ class Dongle:
                 progress(i + 1, chunks)
         return chunks, misses, resent
 
-    def upload_fast(self, data, step_ms=12, progress=None, slot=1, old=None, keep=None):
+    def upload_fast(self, data, step_ms=12, progress=None, slot=1, old=None, keep=None, flash=None):
         """Like upload(), but about twice as fast: chunks go at a fixed pace without waiting for each
         echo, and the ones whose echo did not come are sent again.
         - The radio passes one packet per ~11 ms slot; bursts or shorter steps are mostly dropped
@@ -283,6 +323,10 @@ class Dongle:
         old: the image now in the keyboard (what was uploaded last), or None if unknown. Only the chunks
           plan_chunks() picks are sent: what differs, and in erased sectors only what is not white
           (0xFFFF, the erased state). A white picture with a small icon costs about the icon.
+        flash: the bytes in flash from 0x740000 on, when known exactly and at least as long as the new
+          image; used instead of old. Example: an animation whose frame count byte is switched while
+          all its frames stay in flash. The last chunk's tail past the image is taken from it, so
+          writing that tail changes nothing.
         progress(i, n) is called after each erase and may raise to abandon.
         keep: a payload (e.g. paint_payload) written every KEEP_EVERY s while uploading and just before
           the last chunk, without waiting for its echo, so a 0B paint never runs out mid-upload.
@@ -291,11 +335,8 @@ class Dongle:
         restarted by hand (cause not pinned down: a lapsing paint or the second commit). Without an echo
         the keyboard is asked whether it is alive, and if so the header and the last chunk go once more.
         Returns (chunks sent, sectors erased, resent)."""
-        L.check_bin(data)
-        n = data[0]
-        raw = data[:L.HEADER + L.FRAME_BYTES * n]
-        chunks = -(-len(raw) // CHUNK)
-        raw = raw + b"\xff" * (chunks * CHUNK - len(raw))
+        raw, send, erase = upload_plan(data, old, flash)
+        chunks = len(raw) // CHUNK
 
         def pkt(i):
             p = bytearray(REPORT)  # report id 0 + 31 payload bytes + checksum, as _packet() builds
@@ -369,12 +410,6 @@ class Dongle:
                     return
             raise L.AulaError(f"{len(todo)} chunks never acknowledged")
 
-        nbytes = chunks * CHUNK
-        oraw = None
-        if old is not None and old[0] == n and len(old) >= len(data[:L.HEADER + L.FRAME_BYTES * n]):
-            oraw = old[:L.HEADER + L.FRAME_BYTES * n]
-            oraw = oraw + b"\xff" * (nbytes - len(oraw))
-        send, erase = plan_chunks(raw, oraw)
         for i in range(chunks):
             done[i] = 1
         for i in send:
