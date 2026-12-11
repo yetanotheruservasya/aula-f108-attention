@@ -1,0 +1,33 @@
+{
+  "screen_switching": true,
+  "light": {
+    "enabled": true,
+    "method": "ram",
+    "idle_paint": "orange",
+    "working_paint": "blue",
+    "idle": {
+      "mode": 7,
+      "rgb": [
+        255,
+        90,
+        0
+      ],
+      "brightness": 5,
+      "speed": 3,
+      "direction": 0,
+      "colorful": 0
+    },
+    "working": {
+      "mode": 1,
+      "rgb": [
+        0,
+        0,
+        255
+      ],
+      "brightness": 5,
+      "speed": 3,
+      "direction": 0,
+      "colorful": 0
+    }
+  }
+}

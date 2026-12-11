@@ -1,0 +1,35 @@
+{
+  "colour": "orange",
+  "font": "bahnschrift.ttf",
+  "font_style": "SemiLight Condensed",
+  "cap_px": 36,
+  "apps": [
+    {
+      "name": "Claude",
+      "aumid": "Claude_pzs8sxrjxfjjc!Claude",
+      "rgb": [
+        217,
+        119,
+        87
+      ]
+    },
+    {
+      "name": "Telegram",
+      "aumid": "TelegramMessengerLLP.TelegramDesktop_t4vj0pshhgkwm!Telegram.TelegramDesktop.Store",
+      "rgb": [
+        36,
+        161,
+        222
+      ]
+    },
+    {
+      "name": "WhatsApp",
+      "aumid": "5319275A.WhatsAppDesktop_cv1g1gvanyjgm!App",
+      "rgb": [
+        37,
+        211,
+        102
+      ]
+    }
+  ]
+}
