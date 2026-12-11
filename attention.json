@@ -3,6 +3,7 @@
   "font": "bahnschrift.ttf",
   "font_style": "SemiLight Condensed",
   "cap_px": 36,
+  "screen": false,
   "apps": [
     {
       "name": "Claude",

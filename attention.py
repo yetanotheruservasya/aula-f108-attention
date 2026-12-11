@@ -10,6 +10,7 @@ attention.json (up to 10 apps):
    "font": "bahnschrift.ttf", the card: the app's name on white, centred (a font in C:\\Windows\\Fonts)
    "font_style": "SemiLight Condensed",  a named style of a variable font (optional)
    "cap_px": 36,              height of its capital letters; a long name is made smaller to fit
+   "screen": true,            false: never change the picture on the screen (only the keys show it)
    "apps": [{"name": "Claude", "aumid": "Claude_pzs8sxrjxfjjc!Claude", "rgb": [217, 119, 87]}, ...]}
    "rgb" is the colour of the name (default dark grey). An app may also give "exe": ["name.exe"] to be
    recognised in the foreground.
@@ -24,11 +25,15 @@ How it works:
   - It stops waiting when its window comes to the foreground or all its toasts are gone.
   - While anything waits, the keys are painted `colour` with command 0B (RAM only, lasts 5-10 s,
     renewed every PAINT_EVERY s). Nothing waits: no paint, the keyboard shows its own saved lighting.
-  - The screen shows the card of the app that started waiting last and keeps it after; nothing is
+  - With "screen": true, the screen shows the card of the app that started waiting last and keeps it
+    after (turned back on, it shows that card at once); nothing is
     uploaded when waiting ends. Cards are white (erased flash is white): a change sends only the
     14-pixel pieces of rows the letters touch (aula_24g.plan_chunks), so the time grows with the
     name's height x width and not with how thick its letters are: narrow letters are faster.
     Measured: Segoe UI Light 44 px 6.5-7.4 s, Segoe UI 36 px 5.3 s for "Claude".
+    Each upload's last chunk also makes the keyboard rewrite its settings page (internal flash 0x8000,
+    fw 1.07 analysis). An upload cut off there once broke the light bar and side strips until a
+    factory reset (FN+Esc held), hence "screen": false.
   - The card on the screen at start (state\\current) is drawn again when the settings change.
   - No keyboard/mouse input for AWAY s: painting stops so the keyboard can sleep.
 """
@@ -118,7 +123,15 @@ def load_config():
     cfg.setdefault("colour", "orange")
     cfg.setdefault("font", "segoeuil.ttf")
     cfg.setdefault("cap_px", 44)
+    cfg.setdefault("screen", True)
+    if not isinstance(cfg["screen"], bool):
+        raise SystemExit(f'attention.json: "screen" must be true or false, not {cfg["screen"]!r}')
     return cfg
+
+
+def describe(cfg):
+    return (f"{len(cfg['apps'])} apps, colour {cfg['colour']}, screen "
+            + (f"on ({cfg['font']} {cfg['cap_px']} px)" if cfg["screen"] else "off"))
 
 
 # ------------------------------------------------------------------ foreground window
@@ -319,12 +332,12 @@ class Service:
         except OSError:
             pass
         os.makedirs(CARDS, exist_ok=True)
-        log(f"start: {len(self.cfg['apps'])} apps, colour {self.cfg['colour']}, notifications by {self.notes.mode}")
+        log(f"start: {describe(self.cfg)}, notifications by {self.notes.mode}")
 
     def apply_config(self, cfg):
         import aula_24g
         code = aula_24g.Dongle.PAINT[cfg["colour"]]  # KeyError: an unknown colour name
-        if cfg["apps"]:
+        if cfg["apps"] and cfg["screen"]:
             render_card(cfg["apps"][0], cfg)  # a wrong font or style fails here, not in the loop
         self.cfg = cfg
         self.apps = {a.get("aumid"): a for a in cfg["apps"] if a.get("aumid")}
@@ -352,8 +365,7 @@ class Service:
         self.cfg_mtime = m
         try:
             self.apply_config(load_config())
-            log(f"config: reloaded, {len(self.cfg['apps'])} apps, colour {self.cfg['colour']}, "
-                f"{self.cfg['font']} {self.cfg['cap_px']} px")
+            log(f"config: reloaded, {describe(self.cfg)}")
         except (Exception, SystemExit) as e:
             log(f"config: not loaded, old settings kept: {e!r}")
 
@@ -362,7 +374,8 @@ class Service:
         return a or (self.by_exe.get(exe) if exe else None)
 
     def save_status(self):
-        st = {"waiting": sorted(self.waiting), "last": self.last, "painting": self.painting, "away": self.away,
+        st = {"waiting": sorted(self.waiting), "last": self.last, "screen": self.cfg["screen"],
+              "painting": self.painting, "away": self.away,
               "notifications": self.notes.mode, "time": time.strftime("%H:%M:%S")}
         try:
             write_atomic(STATUS, json.dumps(st, ensure_ascii=False))
@@ -416,7 +429,7 @@ class Service:
         if self.link_bad_since and now - self.link_bad_since < NOLINK and now < self.next_paint:
             return
         want_paint = bool(self.waiting) and not self.away
-        want_card = self.last
+        want_card = self.last if self.cfg["screen"] else None
         data = self.card(want_card) if want_card else None
         need_upload = data is not None and self.current != data
         if not need_upload and not (want_paint and now >= self.next_paint):
