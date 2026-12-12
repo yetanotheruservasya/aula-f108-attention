@@ -42,12 +42,6 @@ def make_card(black_rows):
     return bytes(buf)
 
 
-def with_frames(data, n):
-    """(the whole file with its header saying n frames, the part a switch to n frames sends)."""
-    t = bytes([n]) + data[1:]
-    return t, t[:size_for(n)]
-
-
 def flash_after(flash, raw, send):
     """What the SPI flash holds after the keyboard takes these chunks of raw, in order (fw 1.07
     rules): a write that reaches a sector's first byte erases that sector to 0xFF first; a write
