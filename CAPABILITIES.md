@@ -40,7 +40,7 @@ with the codes from the table below: they do not write to flash.
 | Code | What it does | Data | Status |
 |---|---|---|---|
 | `20 01` | Asks for the charge | answer: byte 4 = charge in % | **checked** (83 %) |
-| `0C 10 00 00` | Clock on the screen | `01 5A yy mm dd hh mi ss 00 dow … [18..19]=AA 55` | **checked** |
+| `0C 10 00 00` | Sets the clock and opens its page on the screen | `01 5A yy mm dd hh mi ss 00 dow … [18..19]=AA 55` | **checked**. On 2026-12-12 it replaced the picture with the clock. The first byte, `01`, looks like a page number, but the code of 1.07 and 1.13 never reads it: the clock opens whatever it holds |
 | `7F 03 00` | Header of a screen upload | `01` (slot) + number of chunks (3 bytes LE) | **checked** |
 | `80+…` | A chunk of the picture | `[1]=0x80\|i>>16 [2]=i [3]=i>>8 [4..31]=28 bytes` | **checked**. Do not repeat the last chunk. Details in "How a screen upload goes" |
 | `05 10 00` | Key lighting, the whole keyboard | `[4]` mode, `[5..7]` colour R G B, `[12]` rainbow 0/1, `[13]` brightness 0–5, `[14]` speed 0–5, `[15]` direction, `[18..19]=AA 55` | **checked**. Each one is saved to the internal flash: pages 0x9800 and 0x8000 (1 KB each) are erased and written, with no "unchanged" check (firmware 1.07). Do not send often |
@@ -92,8 +92,10 @@ Addresses and flash behaviour are from firmware 1.07, times were measured on our
 - `0F 01 01 11` came over MI_04 once, meaning unknown.
 
 ## What it cannot do
-- **Choose a frame or switch the screen's page** (clock ↔ picture): there are no such commands, neither over
-  the cable nor over the radio. The screen only takes a whole picture or the time.
+- **Choose a frame or return from the clock to the picture**: over the radio there is no such command. The page
+  switches one way only: `0C` opens the clock (checked 2026-12-12), and the picture comes back with the knob or
+  after a new upload. Over the cable, the author of Keyboard Studio says the clock command's page byte does
+  choose the page; we have not checked that.
 - **Read the settings** from the keyboard: it does not give them out. The source of truth is the app's
   database.
 - **The bar above the arrows and the side strips**: in firmware 1.07 only with FN keys (analysis of

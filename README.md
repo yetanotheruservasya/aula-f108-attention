@@ -34,6 +34,8 @@ Any apps will do, up to 10, and the service treats them all alike. Claude, Teleg
 | `autostart.ps1` | Start at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |
 | `images/` | `cat.gif`, the cat above: 12 frames, ready to upload; `dot.png`, a picture for this page |
 | `CAPABILITIES.md` | Research results: the command map, what was checked, what comes from code, what is dangerous, flash wear |
+| [`RESEARCH.md`](RESEARCH.md) | Project research: how this keyboard is set up, tuned and modded, what can break it, common problems |
+| [`LINKS.md`](LINKS.md) | Useful links: other programs, custom firmware, mods, manuals and videos |
 | `tests/` | Checks without a keyboard: upload plans on a model of the flash, settings, who waits and what goes to the keys and the screen, with a fake dongle and a fake cable |
 
 Claude Code hooks are no longer used: the first version (`claude_screen.py`) and the "animation while Claude
@@ -190,6 +192,12 @@ Ways to break the keyboard. Details and how we know are in [CAPABILITIES.md](CAP
 
 The official store's warranty [does not cover](https://www.aulagaming.com/pages/warranty-policy) driver and
 firmware problems.
+
+## More about this keyboard
+
+[RESEARCH.md](RESEARCH.md) is our guide to setting up, tuning and modding the F108 Pro: key combinations,
+switches, other programs, custom firmware, common problems. [LINKS.md](LINKS.md) is the same material as a list
+of links.
 
 ## Licence and credits
 
