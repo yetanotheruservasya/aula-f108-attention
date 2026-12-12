@@ -9,7 +9,5 @@
 !/aula_24g.py
 !/aula_lcd.py
 !/autostart.ps1
-!/claude_screen.py
-!/config.json
-!/make_images.py
+!/tests/
 __pycache__/

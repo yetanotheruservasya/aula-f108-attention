@@ -332,8 +332,11 @@ class Dongle:
           the last chunk, without waiting for its echo, so a 0B paint never runs out mid-upload.
         The last chunk is never sent twice in one upload: on 2026-12-11 a partial upload whose last chunk
         got no echo (and was resent) left the keyboard hung on its progress number "99" until it was
-        restarted by hand (cause not pinned down: a lapsing paint or the second commit). Without an echo
-        the keyboard is asked whether it is alive, and if so the header and the last chunk go once more.
+        restarted by hand. Firmware 1.07 sends the echo only after it has handled the packet, and
+        handling the last chunk is the whole commit (settings page, picture, backlight timers): its echo
+        is late, not lost. The resent chunk was committed again and drew "99" over the picture; why the
+        keyboard then stopped is not visible in the code (CAPABILITIES.md). Without an echo the keyboard
+        is asked whether it is alive, and if so the header and the last chunk go once more.
         Returns (chunks sent, sectors erased, resent)."""
         raw, send, erase = upload_plan(data, old, flash)
         chunks = len(raw) // CHUNK
@@ -447,7 +450,7 @@ class Dongle:
                 if self.send(hdr, 1000) is None:
                     return False
             self.io.write(last_pkt)
-            deadline = time.perf_counter() + 3.0
+            deadline = time.perf_counter() + 3.0  # the echo comes after the whole commit, so late
             while time.perf_counter() < deadline and not done[last]:
                 take(self.io.read(REPORT, 50))
             if done[last]:

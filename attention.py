@@ -13,8 +13,8 @@ attention.json (up to 10 apps):
    "cap_px": 36,              height of its capital letters; a long name is made smaller to fit
    "screen": true,            the app's card on the screen while it waits; false: no cards
    "animation": "cat_anim",   state\\<name>.bin, an animation already in the keyboard: it plays only
-                              while Claude Code works (optional; needs "screen": false, a card
-                              would replace it)
+                              while Claude Code works (optional, default null: off; needs
+                              "screen": false, a card would replace it, and the hooks below)
    "animate_after_s": 10,     ... and only once Claude has worked this long (short turns: no switch)
    "apps": [{"name": "Claude", "aumid": "Claude_pzs8sxrjxfjjc!Claude", "rgb": [217, 119, 87]}, ...]}
    "rgb" is the colour of the name (default dark grey). An app may also give "exe": ["name.exe"] to be
@@ -65,7 +65,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 STATE = os.path.join(HERE, "state")
 CARDS = os.path.join(STATE, "cards")
-CURRENT_BIN = os.path.join(STATE, "current.bin")  # the image now in the keyboard (shared with claude_screen)
+CURRENT_BIN = os.path.join(STATE, "current.bin")  # the image now in the keyboard
 CURRENT = os.path.join(STATE, "current")
 STATUS = os.path.join(STATE, "attention.json")
 LOCK = os.path.join(STATE, "attention.lock")
