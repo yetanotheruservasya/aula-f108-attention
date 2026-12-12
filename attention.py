@@ -12,10 +12,11 @@ attention.json names the apps, up to 10; all of them are treated alike:
    "font_style": "SemiLight Condensed",  a named style of a variable font (optional)
    "cap_px": 36,              height of its capital letters; a long name is made smaller to fit
    "apps": [{"name": "Telegram", "aumid": "...", "rgb": [36, 161, 222]},
-            {"name": "Chrome", "aumid": "Chrome", "exe": ["chrome.exe"]}]}
+            {"name": "My program", "aumid": "...", "exe": ["program.exe"]}]}
    "aumid" is the app's id in Windows, its notifications carry it (PowerShell: Get-StartApps).
-   "exe" is for a desktop app that is not a Store package: Windows tells no aumid for its window, so
-   without it the app is not recognised in the foreground. "rgb": colour of the name on the card.
+   "exe": the program's file names, only for an app whose window Windows gives no aumid for (it is not a
+   Store package and does not name its windows): without it that app is not recognised in the
+   foreground. "rgb": colour of the name on the card.
    The service reads the file again when it changes: no restart needed. A broken file is logged and
    the old settings stay.
 
@@ -36,8 +37,11 @@ How it works:
     Each upload's last chunk also makes the keyboard rewrite its settings page (internal flash 0x8000,
     fw 1.07 analysis). An upload cut off there once broke the light bar and side strips until a
     factory reset (FN+Esc held), hence "screen": false by default.
-  - The card on the screen at start (state\\current) is drawn again when the settings change.
-  - No keyboard/mouse input for AWAY s: painting stops so the keyboard can sleep.
+  - The card on the screen at start (image_record.py) is drawn again when the settings change.
+  - An upload starts only when the keyboard answers: over the dongle, else over the cable. One that fails
+    is tried again after UPLOAD_PAUSES, each try wears the flash; after the last pause only when an app
+    starts waiting.
+  - No keyboard/mouse input for AWAY s: no painting and no uploads, so the keyboard can sleep.
 """
 import asyncio
 import ctypes
@@ -48,15 +52,15 @@ import os
 import queue
 import sys
 import time
+import uuid
 
 import aula_24g
 import aula_lcd
+import image_record
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 STATE = os.path.join(HERE, "state")
 CARDS = os.path.join(STATE, "cards")
-CURRENT_BIN = os.path.join(STATE, "current.bin")  # the image now in the keyboard
-CURRENT = os.path.join(STATE, "current")
 STATUS = os.path.join(STATE, "attention.json")
 LOCK = os.path.join(STATE, "attention.lock")
 LOG = os.path.join(HERE, "attention.log")
@@ -64,9 +68,12 @@ CONFIG = os.path.join(HERE, "attention.json")
 
 MAX_APPS = 10
 PAINT_EVERY = 2.0    # a 0B paint lasts 5-10 s
-RETRY = 1.0          # keyboard not answering (asleep, out of range)
-NOLINK = 30.0        # no dongle (or cable in wired mode): look again this often
-AWAY = 300.0         # no input on this PC for this long: stop painting, let the keyboard sleep
+RETRY = 1.0          # no answer: one lost echo is normal over the air, so ask again soon
+SILENT = 3.0         # no answer for this long: the keyboard is asleep, off or out of range
+ASLEEP_RETRY = 5.0   # a card for a sleeping keyboard: ask this often
+NOLINK = 30.0        # no dongle (and no cable): look again this often
+UPLOAD_PAUSES = (10.0, 60.0, 600.0)  # after the 1st, 2nd, 3rd and later failed upload in a row
+AWAY = 300.0         # no input on this PC for this long: leave the keyboard alone, let it sleep
 TICK = 0.25
 POLL = 1.0           # only without the NotificationChanged event
 
@@ -86,33 +93,35 @@ def log(msg):
         print(line, flush=True)
 
 
-def write_atomic(path, data):
-    tmp = path + ".tmp"
-    with open(tmp, "wb" if isinstance(data, bytes) else "w", **({} if isinstance(data, bytes) else {"encoding": "utf-8"})) as f:
-        f.write(data)
-    os.replace(tmp, path)
-
-
-def read_bin(path):
-    try:
-        with open(path, "rb") as f:
-            return f.read()
-    except OSError:
-        return None
-
-
 def load_config():
-    if not os.path.exists(CONFIG):
-        raise SystemExit("attention.json: not found, take the one from the repository as an example")
-    with open(CONFIG, encoding="utf-8") as f:
+    """attention.json with the defaults filled in, or SystemExit that says what is wrong with it."""
+    def need(ok, what):
+        if not ok:
+            raise SystemExit(f"attention.json: {what}")
+
+    need(os.path.exists(CONFIG), "not found, take the one from the repository as an example")
+    with open(CONFIG, encoding="utf-8-sig") as f:  # -sig: Notepad and PowerShell may put a BOM first
         cfg = {"colour": "orange", "screen": False, "font": "segoeuil.ttf", "cap_px": 44, "apps": [], **json.load(f)}
-    if len(cfg["apps"]) > MAX_APPS:
-        raise SystemExit(f"attention.json: {len(cfg['apps'])} apps, at most {MAX_APPS}")
-    for a in cfg["apps"]:
-        if not a.get("name") or not a.get("aumid"):
-            raise SystemExit(f"attention.json: every app needs a name and an aumid: {a}")
-    if not isinstance(cfg["screen"], bool):
-        raise SystemExit(f'attention.json: "screen" must be true or false, not {cfg["screen"]!r}')
+    colours = aula_24g.Dongle.PAINT
+    need(cfg["colour"] in list(colours), f'"colour" must be one of {", ".join(colours)}, not {cfg["colour"]!r}')
+    need(isinstance(cfg["screen"], bool), f'"screen" must be true or false, not {cfg["screen"]!r}')
+    apps = cfg["apps"]
+    need(isinstance(apps, list) and all(isinstance(a, dict) for a in apps), '"apps" must be a list of {...}')
+    need(len(apps) <= MAX_APPS, f"{len(apps)} apps, at most {MAX_APPS}")
+    seen = {}
+    for a in apps:
+        need(all(isinstance(a.get(k), str) and a[k] for k in ("name", "aumid")), f"every app needs a name and an aumid: {a}")
+        exe = a.get("exe", [])
+        exe = [exe] if isinstance(exe, str) else exe
+        need(isinstance(exe, list) and all(isinstance(e, str) and e and e == os.path.basename(e) for e in exe),
+             f'{a["name"]}: "exe" must be file names without a folder, like ["program.exe"], not {a.get("exe")!r}')
+        a["exe"] = [e.lower() for e in exe]
+        rgb = a.get("rgb", [0, 0, 0])
+        need(isinstance(rgb, list) and len(rgb) == 3 and all(isinstance(v, int) and 0 <= v <= 255 for v in rgb),
+             f'{a["name"]}: "rgb" must be three numbers 0..255, like [36, 161, 222], not {rgb!r}')
+        for what, v in [("name (letters and digits)", card_key(a).lower()), ("aumid", a["aumid"])] + [("exe", e) for e in a["exe"]]:
+            other = seen.setdefault((what, v), a)
+            need(other is a, f'{other["name"]!r} and {a["name"]!r} have the same {what}, they cannot be told apart: {v}')
     return cfg
 
 
@@ -134,6 +143,47 @@ kernel32.GetApplicationUserModelId.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.
 kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
 EnumChildProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 user32.EnumChildWindows.argtypes = [wt.HWND, EnumChildProc, wt.LPARAM]
+shell32 = ctypes.WinDLL("shell32")
+ole32 = ctypes.WinDLL("ole32")
+
+
+class PROPERTYKEY(ctypes.Structure):
+    _fields_ = [("fmtid", aula_lcd.GUID), ("pid", wt.DWORD)]
+
+
+class PROPVARIANT(ctypes.Structure):
+    _fields_ = [("vt", ctypes.c_ushort), ("reserved", ctypes.c_ushort * 3), ("text", ctypes.c_wchar_p), ("rest", ctypes.c_void_p)]
+
+
+def _guid(s):
+    return aula_lcd.GUID.from_buffer_copy(uuid.UUID(s).bytes_le)
+
+
+IID_IPropertyStore = _guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")
+PKEY_AppUserModel_ID = PROPERTYKEY(_guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5)
+VT_LPWSTR = 31
+shell32.SHGetPropertyStoreForWindow.restype = ctypes.c_long
+shell32.SHGetPropertyStoreForWindow.argtypes = [wt.HWND, ctypes.POINTER(aula_lcd.GUID), ctypes.POINTER(ctypes.c_void_p)]
+ole32.PropVariantClear.argtypes = [ctypes.POINTER(PROPVARIANT)]
+_GetValue = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))
+_Release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
+
+
+def window_aumid(hwnd):
+    """The AppUserModelId a program gave this window, or None. Chrome, for one, names its windows "Chrome"
+    while its process has no aumid. Two apps that run in the same program can differ only here."""
+    store = ctypes.c_void_p()
+    if shell32.SHGetPropertyStoreForWindow(hwnd, ctypes.byref(IID_IPropertyStore), ctypes.byref(store)) < 0 or not store:
+        return None
+    vtable = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
+    v = PROPVARIANT()
+    try:  # IPropertyStore: 2 Release, 5 GetValue
+        if _GetValue(vtable[5])(store, ctypes.byref(PKEY_AppUserModel_ID), ctypes.byref(v)) < 0:
+            return None
+        return v.text if v.vt == VT_LPWSTR else None
+    finally:
+        ole32.PropVariantClear(ctypes.byref(v))
+        _Release(vtable[2])(store)
 
 
 def _pid_of(hwnd):
@@ -160,10 +210,11 @@ def _process_ids(pid):
 
 
 def foreground():
-    """(aumid, exe) of the app in front; a UWP app framed by ApplicationFrameHost is looked up inside."""
+    """((the window's aumid, its process's aumid), exe) of the app in front, None for what Windows does not
+    tell; a UWP app framed by ApplicationFrameHost is looked up inside."""
     hwnd = user32.GetForegroundWindow()
     if not hwnd:
-        return None, None
+        return (None, None), None
     pid = _pid_of(hwnd)
     aumid, exe = _process_ids(pid)
     if exe == "applicationframehost.exe":
@@ -178,7 +229,7 @@ def foreground():
         user32.EnumChildWindows(hwnd, EnumChildProc(cb), 0)
         if found:
             aumid, exe = _process_ids(found[0])
-    return aumid, exe
+    return (window_aumid(hwnd), aumid), exe
 
 
 def input_idle():
@@ -303,39 +354,38 @@ class Service:
     def __init__(self):
         self.waiting = {}      # card_key -> {"app", "since", "ids"}
         self.last = None       # card_key of the app that started waiting last
-        self.next_paint = 0.0
         self.painting = False
-        self.link_bad_since = None
-        self.away = False
-        self.current = read_bin(CURRENT_BIN)  # the image now in the keyboard
+        self.no_dongle = False
+        self.silent_since = None  # the keyboard has not answered since then
+        self.asleep = False       # ... for SILENT s
+        self.idle = False      # no input for AWAY s
+        self.away = False      # ... while an app waits
+        self.current = image_record.read()  # the image now in the keyboard
         self.cfg_mtime = os.path.getmtime(CONFIG) if os.path.exists(CONFIG) else None
         self.apply_config(load_config())
         self.notes = Notifications()
-        try:  # the card on screen now: drawn again if the settings changed since
-            with open(CURRENT, encoding="utf-8") as f:
-                on = f.read().strip()
-            if on.startswith("card:") and any(card_key(a) == on[5:] for a in self.cfg["apps"]):
-                self.last = on[5:]
-        except OSError:
-            pass
-        os.makedirs(CARDS, exist_ok=True)
+        on = image_record.label()  # the card on screen now: drawn again if the settings changed since
+        if on.startswith("card:") and any(card_key(a) == on[5:] for a in self.cfg["apps"]):
+            self.last = on[5:]
         log(f"start: {describe(self.cfg)}, notifications by {self.notes.mode}")
 
     def apply_config(self, cfg):
-        code = aula_24g.Dongle.PAINT[cfg["colour"]]  # KeyError: an unknown colour name
-        if cfg["apps"] and cfg["screen"]:
-            render_card(cfg["apps"][0], cfg)  # a wrong font or style fails here, not in the loop
+        # what a wrong setting can break comes first: then the old settings stay, all of them
+        code = aula_24g.Dongle.PAINT[cfg["colour"]]
+        by_key = {card_key(a): a for a in cfg["apps"]}
+        cards = {k: render_card(a, cfg)[1] for k, a in by_key.items()} if cfg["screen"] else {}
         self.cfg = cfg
         self.apps = {a["aumid"]: a for a in cfg["apps"]}
-        self.by_exe = {e.lower(): a for a in cfg["apps"] for e in a.get("exe", [])}
+        self.by_exe = {e: a for a in cfg["apps"] for e in a["exe"]}
         self.code = code
         self.keep = aula_24g.Dongle.paint_payload(code)
-        self.cards = {}  # card_key -> bin bytes, drawn again with the new settings
-        by_key = {card_key(a): a for a in cfg["apps"]}
+        self.cards = cards  # card_key -> bin bytes; none with "screen": false
         self.waiting = {k: {**w, "app": by_key[k]} for k, w in self.waiting.items() if k in by_key}
         if self.last not in by_key:
             self.last = None
-        self.next_paint = 0.0
+        self.next_paint = self.next_upload = 0.0
+        self.upload_fails = 0  # in a row
+        self.gave_up = False   # no more tries until an app starts waiting
 
     def reload_config(self):
         try:
@@ -351,16 +401,16 @@ class Service:
         except (Exception, SystemExit) as e:
             log(f"config: not loaded, old settings kept: {e!r}")
 
-    def app_of(self, aumid, exe):
-        a = self.apps.get(aumid) if aumid else None
-        return a or (self.by_exe.get(exe) if exe else None)
+    def app_of(self, aumids, exe):
+        """The app of a window, see foreground(). Its aumid says more than the file name."""
+        return next((self.apps[a] for a in aumids if a in self.apps), None) or self.by_exe.get(exe)
 
     def save_status(self):
         st = {"waiting": sorted(self.waiting), "last": self.last, "screen": self.cfg["screen"],
               "painting": self.painting, "away": self.away,
               "notifications": self.notes.mode, "time": time.strftime("%H:%M:%S")}
         try:
-            write_atomic(STATUS, json.dumps(st, ensure_ascii=False))
+            image_record.write_atomic(STATUS, json.dumps(st, ensure_ascii=False))
         except OSError:
             pass
 
@@ -375,6 +425,9 @@ class Service:
                 if fg_app is app:
                     log(f"{app['name']}: notification while in front, ignored")
                     continue
+                if k not in self.waiting:
+                    self.current = image_record.read()  # somebody may have uploaded a picture by hand
+                    self.gave_up = False
                 w = self.waiting.setdefault(k, {"app": app, "since": time.time(), "ids": set()})
                 w["ids"].add(n_id)
                 if self.last != k or len(w["ids"]) == 1:
@@ -395,102 +448,129 @@ class Service:
                 log(f"{fg_app['name']}: in front, not waiting")
 
     # -- outputs
-    def card(self, k):
-        if k in self.cards:
-            return self.cards[k]
-        app = self.waiting[k]["app"] if k in self.waiting else next(a for a in self.cfg["apps"] if card_key(a) == k)
-        img, data = render_card(app, self.cfg)
-        img.save(os.path.join(CARDS, k + ".png"))
-        self.cards[k] = data
-        return data
-
     def keyboard(self):
         now = time.time()
-        if self.link_bad_since and now - self.link_bad_since < NOLINK and now < self.next_paint:
-            return
         want_paint = bool(self.waiting) and not self.away
-        want_card = self.last if self.cfg["screen"] else None
-        data = self.card(want_card) if want_card else None
-        need_upload = data is not None and self.current != data
+        card = self.cards.get(self.last)
+        want_card = card is not None and card != self.current and not self.gave_up and not self.idle
         if self.painting and not want_paint:
             self.painting = False  # the paint fades by itself within 5-10 s
             self.save_status()
-        if not need_upload and not (want_paint and now >= self.next_paint):
+        if not want_paint and not want_card:
+            self.silent_since, self.asleep = None, False
             return
+        upload = want_card and now >= self.next_upload
+        if not upload and not (want_paint and now >= self.next_paint):
+            return
+        answers = None  # None: no dongle
         try:
             with aula_24g.Dongle(log=log) as d:
-                if self.link_bad_since:
+                if self.no_dongle:
                     log("link: dongle back")
-                    self.link_bad_since = None
-                if want_paint:
-                    if d.paint(self.code) is None:
-                        if not self.painting or now - self.next_paint > 3:
-                            log("keys: keyboard not answering (asleep?)")
-                        self.next_paint = now + RETRY
-                        return
+                    self.no_dongle = False
+                answers = (d.paint(self.code) if want_paint else d.battery()) is not None
+                self.heard(answers, now)
+                if answers and want_paint:
                     if not self.painting:
                         log(f"keys: {self.cfg['colour']}")
                     self.painting = True
                     self.next_paint = now + PAINT_EVERY
-                if need_upload:
-                    self.upload(d, data, want_card)
+                if answers and upload:
+                    self.upload(card, lambda old: self.by_dongle(d, card, old))
         except aula_lcd.NotConnected:
-            if need_upload:
-                try:  # wired mode: the screen goes over the cable, the keys are not painted
-                    with aula_lcd.Keyboard(log=log) as kb:
-                        self.forget_image()
-                        kb.upload(data)
-                    self.remember_image(data, want_card)
-                    log(f"screen: {want_card} card, wired")
-                    return
-                except aula_lcd.NotConnected:
-                    pass
-            if not self.link_bad_since:
-                log("link: no dongle and no cable")
-            self.link_bad_since = now
+            pass
+        if answers:
+            return
+        # silence is not always sleep: the keyboard may be switched to the cable (not tried on ours)
+        if upload and self.by_cable(card):
+            return
+        if answers is None:
+            if not self.no_dongle:
+                log("link: no dongle" + (" and no cable" if upload else ", the keys are not painted"))
+            self.no_dongle, self.painting = True, False
             self.next_paint = now + NOLINK
+        else:
+            self.next_paint = now + RETRY
+        if upload:
+            self.next_upload = now + (NOLINK if answers is None else ASLEEP_RETRY if self.asleep else RETRY)
 
-    def forget_image(self):
-        """Call before an upload: from here on the keyboard holds neither the old image nor the new one.
-        If this cannot be written down, it raises and the upload does not start."""
+    def heard(self, answers, now):
+        if answers:
+            self.silent_since, self.asleep = None, False
+        elif self.silent_since is None:
+            self.silent_since = now
+        elif now - self.silent_since >= SILENT and not self.asleep:
+            log("keys: keyboard not answering (asleep?)")
+            self.asleep, self.painting = True, False
+
+    def by_dongle(self, d, card, old):
+        sent, erased, resent = d.upload_fast(card, old=old, keep=self.keep if self.painting else None)
+        return f"{sent} chunks, {erased} sectors erased, resent {resent}", True
+
+    def by_cable(self, card):
+        """Upload over the cable; False if the keyboard is not on it."""
+        def send(old):
+            pages, misses = kb.upload(card)
+            return f"{pages} pages by cable" + (f", {misses} not acknowledged" if misses else ""), not misses
+        try:
+            with aula_lcd.Keyboard(log=log) as kb:
+                self.upload(card, send)
+            return True
+        except aula_lcd.NotConnected:
+            return False
+
+    def upload(self, card, send):
+        """send(old) uploads the card, old being the image now in the keyboard (None: unknown), and returns
+        (words for the log, whether all of it surely arrived). A failure is logged and paused after."""
+        k, t = self.last, time.time()
+        old = image_record.read()
+        try:
+            image_record.forget()
+        except OSError as e:
+            log(f"screen: {k} card not sent, cannot write to {image_record.STATE}: {e!r}")
+            self.next_upload = t + UPLOAD_PAUSES[0]
+            return
         self.current = None
-        if os.path.exists(CURRENT_BIN):
-            os.remove(CURRENT_BIN)
-        write_atomic(CURRENT, "unknown")
-
-    def remember_image(self, data, k):
-        write_atomic(CURRENT_BIN, data)
-        write_atomic(CURRENT, "card:" + k)
-        self.current = data
-
-    def upload(self, d, data, k):
-        prev = self.current
-        t = time.time()
-        self.forget_image()
-        sent, erased, resent = d.upload_fast(data, old=prev, keep=self.keep if self.painting else None)
-        self.remember_image(data, k)
-        log(f"screen: {k} card, {sent} chunks in {time.time() - t:.1f}s, {erased} sectors erased, resent {resent}")
+        try:
+            how, sure = send(old)
+        except Exception as e:  # e.g. the keyboard fell asleep meanwhile
+            self.upload_fails += 1
+            self.gave_up = self.upload_fails >= len(UPLOAD_PAUSES)
+            pause = UPLOAD_PAUSES[min(self.upload_fails, len(UPLOAD_PAUSES)) - 1]
+            self.next_upload = time.time() + pause
+            log(f"screen: {k} card failed, {self.upload_fails} in a row, next try in {pause:.0f} s"
+                + (" or later, when an app starts waiting" if self.gave_up else "") + f": {e!r}")
+            return
+        self.current = card  # first: if the record below fails, the card is still there
+        self.upload_fails, self.next_upload = 0, 0.0
         self.next_paint = 0.0  # repaint at once: the keyboard may have dropped the paint meanwhile
+        log(f"screen: {k} card in {time.time() - t:.1f}s, {how}")
+        if sure:
+            try:
+                image_record.remember(card, "card:" + k)
+            except OSError as e:
+                log(f"screen: the card is not written down, the next one goes whole: {e!r}")
 
     def run(self):
         last_status = 0.0
         while True:
             try:
-                fg_aumid, fg_exe = foreground()
-                fg_app = self.app_of(fg_aumid, fg_exe)
+                fg_app = self.app_of(*foreground())
                 self.on_notifications(fg_app)
                 self.on_foreground(fg_app)
             except Exception as e:  # one bad notification must not stop the service
                 log(f"inputs: {e!r}")
-            away = bool(self.waiting) and input_idle() > AWAY
+            self.idle = input_idle() > AWAY
+            away = bool(self.waiting) and self.idle
             if away != self.away:
                 self.away = away
                 log("keys: no input for 5 min, paint stopped so the keyboard can sleep" if away else "keys: input again")
             try:
                 self.keyboard()
-            except Exception as e:  # e.g. the keyboard fell asleep mid-upload: try again later
+            except Exception as e:  # e.g. the dongle was pulled out while painting: try again later
                 log(f"keyboard: {e!r}")
                 self.next_paint = time.time() + 5
+                self.next_upload = max(self.next_upload, self.next_paint)
             if time.time() - last_status > 2:
                 self.reload_config()
                 self.save_status()

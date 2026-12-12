@@ -14,8 +14,11 @@ CLI:
 """
 import ctypes
 import ctypes.wintypes as wt
+import os
 import sys
 import time
+
+import image_record
 
 VID, PID = 0x0C45, 0x800A
 UP_CMD, UP_LCD = 0xFF13, 0xFF68
@@ -320,11 +323,22 @@ class Keyboard:
         return pages, misses
 
 
+def load_image(path):
+    """A .gif, or a .bin made by build."""
+    if path.lower().endswith(".gif"):
+        return gif_to_bin(path)
+    with open(path, "rb") as f:
+        return f.read()
+
+
 def upload_file(path, log=print):
-    data = gif_to_bin(path) if path.lower().endswith(".gif") else open(path, "rb").read()
+    data = load_image(path)
     t = time.time()
     with Keyboard(log) as kb:
+        image_record.forget()
         pages, misses = kb.upload(data)
+    if not misses:
+        image_record.remember(data, "image:" + os.path.basename(path))
     log(f"uploaded {data[0]} frame(s), {pages} pages in {time.time() - t:.1f}s, missed acks: {misses}")
 
 

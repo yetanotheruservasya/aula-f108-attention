@@ -26,10 +26,12 @@ CLI:
 """
 import ctypes
 import ctypes.wintypes as wt
+import os
 import sys
 import time
 
 import aula_lcd as L
+import image_record
 
 VID, PID = 0x05AC, 0x024F
 UP_CMD = 0xFF60
@@ -417,14 +419,16 @@ def main(argv):
         return 0
     if cmd == "upload" and len(argv) == 3:
         path = argv[2]
-        data = L.gif_to_bin(path) if path.lower().endswith(".gif") else open(path, "rb").read()
+        data = L.load_image(path)
         t = time.perf_counter()
 
         def prog(i, n):
             print(f"  {i}/{n} chunks, {time.perf_counter() - t:.1f}s", flush=True)
 
         with Dongle() as d:
+            image_record.forget()
             sent, erased, resent = d.upload_fast(data, progress=prog)
+        image_record.remember(data, "image:" + os.path.basename(path))
         print(f"done: {sent} chunks in {time.perf_counter() - t:.1f}s, {erased} sectors erased, resent {resent}")
         return 0
     print(__doc__)
