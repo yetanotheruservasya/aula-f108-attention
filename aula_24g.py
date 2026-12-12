@@ -9,6 +9,16 @@ Reverse engineered from DeviceDriver.exe 1.0.0.2:
           Data is the same buffer as the wired upload (256-byte header + RGB565 frames),
           padded with 0xFF to a multiple of 28.
 
+DANGEROUS, read before sending anything of your own (details and sources: CAPABILITIES.md):
+  - 1F is "Reset Keyboard": it wipes all the keyboard's data. Never sent by us, not implemented here.
+  - The last chunk of an upload, sent again without a new header, hung our keyboard. upload_fast() and
+    _commit() are built around this: do not add a retry there, and do not cut an upload off at its end.
+  - 07 10, 09, 03 and 0D overwrite settings, macros and key maps. The keyboard cannot be read, so the old
+    values are lost. Never tried.
+  - 05 10 (set_lighting) erases flash pages every time, and so does every upload: never in a loop
+    (the chip's data sheet promises 20 thousand erases at least).
+  - The keyboard echoes codes it does not know, so an echo proves nothing. Do not try codes at random.
+
 CLI:
   python aula_24g.py probe
   python aula_24g.py clock
@@ -231,7 +241,9 @@ class Dongle:
     def set_lighting(self, mode, rgb=(0, 0, 255), brightness=5, speed=3, direction=0, colorful=0):
         """Whole-keyboard backlight, one packet (FUN_0042b1e0). mode: 0 off, 1 Static, 7 Breath,
         see CAPABILITIES.md. brightness and speed 0..5. colorful=1 means rainbow instead of rgb.
-        Overwrites the keyboard's current lighting. Returns the echo or None."""
+        Overwrites the keyboard's current lighting and erases two flash pages on every call, even when
+        nothing changes (firmware 1.07): for a rare change of mode, not for effects. paint() is free.
+        Returns the echo or None."""
         p = bytearray(31)
         p[0:3] = b"\x05\x10\x00"
         p[3] = mode
@@ -273,46 +285,9 @@ class Dongle:
         buf[32] = sum(buf[:32]) & 0xFF
         return buf
 
-    def upload(self, data, slot=1, progress=None):
-        """One chunk at a time, each waiting for its echo, like the vendor driver
-        (~23 ms per chunk over the air: ~55 s for one static frame).
-        progress(i, n) may raise to abandon the upload; the next header starts over cleanly."""
-        L.check_bin(data)
-        n = data[0]
-        raw = data[:L.HEADER + L.FRAME_BYTES * n]  # strip the 4096-byte page padding
-        chunks = -(-len(raw) // CHUNK)
-        raw = raw + b"\xff" * (chunks * CHUNK - len(raw))
-        hdr = bytearray(31)
-        hdr[0:3] = b"\x7f\x03\x00"
-        hdr[3] = slot
-        hdr[4:7] = chunks.to_bytes(3, "little")
-        self.io.flush()  # drop stale acks, e.g. of an abandoned upload
-        if self.send(hdr, 1000) is None:
-            raise L.AulaError("LCD header not acknowledged (keyboard asleep or off 2.4G?)")
-        # A chunk without an echo is usually lost on air and shows up as a black 14-px dash.
-        # Chunks carry their index and land in place, so sending one again is harmless.
-        misses = resent = 0
-        for i in range(chunks):
-            p = bytearray(31)
-            p[0] = 0x80 | (i >> 16)
-            p[1] = i & 0xFF
-            p[2] = (i >> 8) & 0xFF
-            p[3:3 + CHUNK] = raw[i * CHUNK:(i + 1) * CHUNK]
-            for attempt in range(4):
-                if self.send(p) is not None:
-                    break
-                resent += 1
-            else:
-                misses += 1
-                if misses > 20:
-                    raise L.AulaError(f"keyboard stopped answering (at chunk {i}/{chunks})")
-            if progress:
-                progress(i + 1, chunks)
-        return chunks, misses, resent
-
     def upload_fast(self, data, step_ms=12, progress=None, slot=1, old=None, keep=None, flash=None):
-        """Like upload(), but about twice as fast: chunks go at a fixed pace without waiting for each
-        echo, and the ones whose echo did not come are sent again.
+        """Upload an image. Chunks go at a fixed pace without waiting for each echo, and the ones whose
+        echo did not come are sent again (but never the last one, see below).
         - The radio passes one packet per ~11 ms slot; bursts or shorter steps are mostly dropped
           (measured 2026-12-11: 12 ms 95 % echoed, 10 ms 51 %, 6 ms 26 %).
         - Chunks land at 0x740000 + 28*i in any order (firmware 1.07, 0x5dba), but the firmware erases a
@@ -457,6 +432,7 @@ class Dongle:
                 return True
         return False
 
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     if cmd == "probe":
@@ -475,12 +451,11 @@ def main(argv):
         t = time.perf_counter()
 
         def prog(i, n):
-            if i % 200 == 0 or i == n:
-                print(f"  {i}/{n} chunks, {time.perf_counter() - t:.1f}s", flush=True)
+            print(f"  {i}/{n} chunks, {time.perf_counter() - t:.1f}s", flush=True)
 
         with Dongle() as d:
-            chunks, misses, resent = d.upload(data, progress=prog)
-        print(f"done: {chunks} chunks in {time.perf_counter() - t:.1f}s, resent {resent}, lost {misses}")
+            sent, erased, resent = d.upload_fast(data, progress=prog)
+        print(f"done: {sent} chunks in {time.perf_counter() - t:.1f}s, {erased} sectors erased, resent {resent}")
         return 0
     print(__doc__)
     return 1
