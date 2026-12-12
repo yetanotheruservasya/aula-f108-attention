@@ -3,7 +3,8 @@
 <p align="center">
   <img src="images/cat.gif" width="480" alt="Pixel-art cat in orange glasses training an ML model at a keyboard">
   <br>
-  <em>What our keyboard's 240×135 screen plays. <a href="#put-your-own-picture-on-the-screen">Put it on yours.</a></em>
+  <em>What our keyboard's 240×135 screen plays. The white dot that blinks at the top right is not a bug:
+  <a href="#the-white-dot-a-heavy-animation-run-by-one-byte">it lets one byte run the whole animation</a>.</em>
 </p>
 
 A service for Windows. When an app from your list sends a notification while its window is not in front,
@@ -27,11 +28,11 @@ Any apps will do, up to 10, and the service treats them all alike. Claude, Teleg
 |---|---|
 | `attention.py` | The service: notifications through the official `UserNotificationListener` (WinRT), key lighting, app cards on the screen |
 | `attention.json` | Settings: the list of apps, the attention colour, `screen` (cards on the screen), font and letter height |
-| `aula_24g.py` | The 2.4G dongle protocol: lighting without flash writes (`0B`), fast screen upload (`upload_fast`, `upload_plan`, `plan_chunks`) |
+| `aula_24g.py` | The 2.4G dongle protocol: lighting without flash writes (`0B`), fast screen upload (`upload_fast`, `upload_plan`, `plan_chunks`), stopping and starting an animation (`switch_frames`, `white_seam`) |
 | `aula_lcd.py` | Screen upload over the cable |
 | `image_record.py` | A record of the picture now on the screen (`state\current.bin`): it cannot be read back from the keyboard |
 | `autostart.ps1` | Start at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |
-| `images/cat.gif` | The cat above: 12 frames, ready to upload |
+| `images/` | `cat.gif`, the cat above: 12 frames, ready to upload; `dot.png`, a picture for this page |
 | `CAPABILITIES.md` | Research results: the command map, what was checked, what comes from code, what is dangerous, flash wear |
 | `tests/` | Checks without a keyboard: upload plans on a model of the flash, settings, who waits and what goes to the keys and the screen, with a fake dongle and a fake cable |
 
@@ -130,6 +131,44 @@ The picture stays until the next card, so to keep it leave `"screen": false`. Wi
 service first, so that two uploads do not run at the same time. The service does not see a picture uploaded
 with the AULA app: delete `state\current.bin` after that, or pieces of that picture will stay on the next
 card.
+
+## The white dot: a heavy animation run by one byte
+
+The cat weighs 778 KB and takes 6.5 minutes to upload over the radio. Stopping it or starting it again takes
+2.5 seconds:
+
+```powershell
+.venv\Scripts\python.exe aula_24g.py stop
+.venv\Scripts\python.exe aula_24g.py play
+```
+
+<p align="center">
+  <img src="images/dot.png" width="480" alt="The top right corner of the cat's first frame enlarged: four white pixels at the edge, outlined in orange">
+  <br>
+  <em>The dot: 4 pixels of the first frame, row 7, at the right edge.</em>
+</p>
+
+1. **One byte decides.** All the frames stay in the keyboard's flash. The first byte of the picture is the
+   number of frames: 1 and the cat freezes, 12 and it moves. Nothing else has to change.
+2. **But flash cannot rewrite one byte.** Writing to the start of a 4 KB sector erases the whole sector, so
+   those 4 KB have to be sent again. That would still be quick.
+3. **And the pieces do not fit.** The radio carries 28 bytes at a time, and 4096 does not divide by 28. The
+   piece that ends the first sector spills into the second one and erases it. The second one has to be sent
+   again too, its last piece erases the third, and so on until a sector starts exactly on a piece: 7 sectors
+   for one byte.
+4. **The dot breaks the chain.** Erased flash is white. If the last 8 bytes of the first sector are white,
+   they are right as soon as the sector is erased, and the piece that spills over need not be sent at all.
+   8 bytes are 4 pixels.
+
+| To change one byte | Pieces sent | Sectors erased | Time |
+|---|---|---|---|
+| Upload the cat again | 27,773 | 190 | 6.5 min |
+| Send the first sector without the dot | 1,017 | 7 | 15 s |
+| With the dot | 139 | 1 | 2.5 s |
+
+The dot need not be drawn beforehand: the first `stop` puts it into any animation uploaded with
+`aula_24g.py`. Each `stop` and `play` also makes the keyboard rewrite its settings page, like any upload, so do
+not tie them to something that happens all the time (see [flash wear](CAPABILITIES.md#the-hang-on-99-and-flash-wear)).
 
 ## Dangerous
 

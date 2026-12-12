@@ -23,6 +23,7 @@ CLI:
   python aula_24g.py probe
   python aula_24g.py clock
   python aula_24g.py upload <file.bin | file.gif>
+  python aula_24g.py stop | play     the uploaded animation stands still or runs: ~2 s, see switch_frames
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -92,18 +93,42 @@ def plan_chunks(raw, oraw):
         erase |= grow
 
 
-def upload_plan(data, old=None):
-    """What upload_fast(data, old=old) sends: (raw, chunk indexes, erased sectors). raw is the image cut
-    to its frames and padded with 0xFF to whole chunks."""
+def upload_plan(data, old=None, flash=None):
+    """What upload_fast(data, old=old, flash=flash) sends: (raw, chunk indexes, erased sectors). raw is the
+    image cut to its frames and padded to whole chunks: from flash when that is given, so the padding
+    writes what is there already, else with 0xFF."""
     L.check_bin(data)
     n = data[0]
     raw = data[:L.HEADER + L.FRAME_BYTES * n]
-    pad = b"\xff" * (-len(raw) % CHUNK)
-    known = old is not None and old[0] == n and len(old) >= len(raw)
-    oraw = old[:len(raw)] + pad if known else None
-    raw += pad
+    size = -(-len(raw) // CHUNK) * CHUNK
+    if flash is not None:
+        if len(flash) < size:
+            raise ValueError(f"flash holds {len(flash)} bytes, the image needs {size}")
+        oraw = flash[:size]
+        raw += flash[len(raw):size]
+    else:
+        pad = b"\xff" * (size - len(raw))
+        known = old is not None and old[0] == n and len(old) >= len(raw)
+        oraw = old[:len(raw)] + pad if known else None
+        raw += pad
     send, erase = plan_chunks(raw, oraw)
     return raw, send, erase
+
+
+# Bytes 4088..4095: the part of sector 0 in the chunk that holds sector 1's first byte (4096 is not a
+# multiple of 28, so that chunk crosses the boundary).
+SEAM = (SECTOR // CHUNK * CHUNK, SECTOR)
+
+
+def white_seam(data):
+    """data with the white dot: the SEAM bytes set to 0xFF, 4 pixels of frame 1 (row 7, x 236..239).
+    The number of frames is byte 0 of sector 0, so changing it erases sector 0. The chunk that ends
+    sector 0 also holds sector 1's first byte: sending it erases sector 1, whose last chunk erases
+    sector 2, and so on up to sector 7, which starts on a chunk boundary (7 * 4096 = 1024 * 28). That is
+    7 sectors and ~15 s. Erased flash is white already, so with the SEAM white that chunk need not be
+    sent: sector 0 alone, ~140 chunks, ~2 s (both measured 2026-12-12)."""
+    lo, hi = SEAM
+    return data[:lo] + b"\xff" * (hi - lo) + data[hi:]
 
 
 class HidIO:
@@ -261,7 +286,7 @@ class Dongle:
         buf[32] = sum(buf[:32]) & 0xFF
         return buf
 
-    def upload_fast(self, data, step_ms=12, progress=None, slot=1, old=None, keep=None):
+    def upload_fast(self, data, step_ms=12, progress=None, slot=1, old=None, keep=None, flash=None):
         """Upload an image. Chunks go at a fixed pace without waiting for each echo, and the ones whose
         echo did not come are sent again (but never the last one, see below).
         - The radio passes one packet per ~11 ms slot; bursts or shorter steps are mostly dropped
@@ -274,6 +299,8 @@ class Dongle:
         old: the image now in the keyboard (what was uploaded last), or None if unknown. Only the chunks
           plan_chunks() picks are sent: what differs, and in erased sectors only what is not white
           (0xFFFF, the erased state). A white picture with a small icon costs about the icon.
+        flash: what the flash holds from the picture's start on, when that is known exactly and is at least
+          as long as the new image; used instead of old. See switch_frames().
         progress(i, n) is called after each erase and may raise to abandon.
         keep: a payload (e.g. paint_payload) written every KEEP_EVERY s while uploading and just before
           the last chunk, without waiting for its echo, so a 0B paint never runs out mid-upload.
@@ -285,7 +312,7 @@ class Dongle:
         keyboard then stopped is not visible in the code (CAPABILITIES.md). Without an echo the keyboard
         is asked whether it is alive, and if so the header and the last chunk go once more.
         Returns (chunks sent, sectors erased, resent)."""
-        raw, send, erase = upload_plan(data, old)
+        raw, send, erase = upload_plan(data, old, flash)
         chunks = len(raw) // CHUNK
 
         def pkt(i):
@@ -405,6 +432,41 @@ class Dongle:
         return False
 
 
+def switch_frames(d, play):
+    """Stop (frame 1 stands still) or play the animation that is on the screen. Its frames stay in flash,
+    only their number in the header changes; white_seam() keeps that to one sector. Works on a picture
+    that image_record knows. Each switch also makes the keyboard rewrite its settings page, as every
+    upload does, so not for frequent events.
+    Returns upload_fast()'s result, or None when the screen is in that state already."""
+    flash = image_record.read()
+    total = (len(flash) - L.HEADER) // L.FRAME_BYTES if flash else 0
+    if total < 2:
+        raise L.AulaError("no animation on record: upload one with this script first")
+    n = total if play else 1
+    if flash[0] == n:
+        return None
+    target = bytes([n]) + white_seam(flash)[1:]
+    data = target[:-(-(L.HEADER + L.FRAME_BYTES * n) // L.PAGE) * L.PAGE]
+    if flash[0] == 0:  # the last switch broke off (below): all 0x00 makes the plan rewrite sector 0 whole
+        flash = bytes(SECTOR) + flash[SECTOR:]
+    _, send, erase = upload_plan(data, flash=flash)
+    if erase != {0} or any((i + 1) * CHUNK > SECTOR for i in send[:-1]):
+        raise L.AulaError(f"would erase sectors {sorted(erase)}, not only the first: nothing sent")
+    if d.battery() is None:
+        raise L.AulaError("the keyboard does not answer (asleep or off 2.4G?): nothing sent")
+    label = image_record.label()
+    image_record.forget()
+    try:
+        result = d.upload_fast(data, flash=flash)
+    except Exception:
+        # Only sector 0 was being written, and how far it got is unknown. On record as 0 frames: the next
+        # switch writes the whole sector again, and a card takes such a picture for an unknown one.
+        image_record.remember(bytes([0]) + target[1:], label)
+        raise
+    image_record.remember(target, label)
+    return result
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 else ""
     if cmd == "probe":
@@ -430,6 +492,13 @@ def main(argv):
             sent, erased, resent = d.upload_fast(data, progress=prog)
         image_record.remember(data, "image:" + os.path.basename(path))
         print(f"done: {sent} chunks in {time.perf_counter() - t:.1f}s, {erased} sectors erased, resent {resent}")
+        return 0
+    if cmd in ("stop", "play") and len(argv) == 2:
+        t = time.perf_counter()
+        with Dongle() as d:
+            r = switch_frames(d, cmd == "play")
+        print(f"done: {r[0]} chunks in {time.perf_counter() - t:.1f}s, {r[1]} sector erased, resent {r[2]}"
+              if r else f"nothing to do: the record says {cmd} already")
         return 0
     print(__doc__)
     return 1

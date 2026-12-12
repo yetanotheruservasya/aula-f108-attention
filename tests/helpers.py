@@ -33,6 +33,12 @@ def make_bin(frames, seed=1):
     return bytes(buf)
 
 
+def with_frames(data, n):
+    """An animation whose header says n frames: (all its bytes, the n-frame image to send)."""
+    whole = bytes([n]) + data[1:]
+    return whole, whole[:size_for(n)]
+
+
 def make_card(black_rows):
     """A one-frame card like attention.py draws: white, with these rows (range) black."""
     buf = bytearray(b"\xff" * size_for(1))

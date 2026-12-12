@@ -1,8 +1,17 @@
-"""Upload planning (aula_24g.plan_chunks, upload_plan) against a simulated flash."""
+"""Upload planning (aula_24g.plan_chunks, upload_plan, white_seam, switch_frames) against a simulated flash."""
+import os
+import tempfile
 import unittest
 from unittest import mock
 
-from helpers import A, L, ROW, flash_after, forbid_hardware, make_bin, make_card, size_for
+from helpers import A, L, ROW, flash_after, forbid_hardware, make_bin, make_card, size_for, with_frames
+
+FULL = 12
+
+
+def sector0_only(send):
+    """Every chunk but the last one lies wholly in sector 0."""
+    return all((i + 1) * A.CHUNK <= A.SECTOR for i in send[:-1])
 
 
 class Geometry(unittest.TestCase):
@@ -11,6 +20,142 @@ class Geometry(unittest.TestCase):
         self.assertEqual(A._starts(146), 1)              # ... and so erases it when sent
         self.assertIsNone(A._starts(147))
         self.assertEqual([s for s in range(1, 8) if s * A.SECTOR % A.CHUNK == 0], [7])
+
+    def test_white_seam_is_four_pixels_of_the_first_frame(self):
+        d = make_bin(2)
+        w = A.white_seam(d)
+        self.assertEqual(len(w), len(d))
+        changed = {(k - L.HEADER) // 2 for k in range(len(d)) if w[k] != d[k]}
+        self.assertEqual({(p // L.W, p % L.W) for p in changed}, {(7, x) for x in range(236, 240)})
+        self.assertEqual(w[4088:4096], b"\xff" * 8)
+
+
+class FrameSwitch(unittest.TestCase):
+    """An animation stopped and started by the number of frames in its header."""
+
+    def setUp(self):
+        forbid_hardware(self)
+        self.plain = make_bin(FULL)
+        self.anim = A.white_seam(self.plain)
+
+    def switch(self, flash, n, data=None):
+        whole, part = with_frames(data or self.anim, n)
+        raw, send, erase = A.upload_plan(part, flash=flash)
+        after = flash_after(flash, raw, send)
+        self.assertEqual(after[:len(raw)], raw, "flash does not end up holding the image")
+        self.assertEqual(after[len(raw):], flash[len(raw):], "the other frames were touched")
+        self.assertEqual({A._starts(i) for i in send} - {None}, erase, "plan and erases disagree")
+        return whole, send, erase, after
+
+    def test_stop_and_play_rewrite_sector_0_only(self):
+        flash = self.anim
+        for n in (1, FULL, 1, FULL):
+            whole, send, erase, flash = self.switch(flash, n)
+            self.assertEqual(erase, {0})
+            self.assertTrue(sector0_only(send))
+            self.assertLessEqual(len(send), A.SEAM[0] // A.CHUNK + 1)
+            self.assertEqual(flash, whole)
+
+    def test_first_switch_puts_the_seam_in(self):
+        whole, send, erase, after = self.switch(self.plain, 1)
+        self.assertEqual(erase, {0})
+        self.assertTrue(sector0_only(send))
+        self.assertEqual(after, whole)
+
+    def test_without_the_seam_the_erase_cascades_to_sector_6(self):
+        _, send, erase, _ = self.switch(self.plain, 1, data=self.plain)
+        self.assertEqual(erase, set(range(7)))
+
+    def test_flash_must_hold_the_padding(self):
+        _, part = with_frames(self.anim, 1)
+        with self.assertRaises(ValueError):
+            A.upload_plan(part, flash=self.anim[:len(part) - A.SECTOR])
+
+
+class FakeDongle:
+    """Takes uploads into a simulated flash. fail: the radio goes silent mid-upload."""
+
+    def __init__(self, flash):
+        self.flash, self.fail, self.asleep, self.uploads = flash, False, False, 0
+
+    def battery(self):
+        return None if self.asleep else 80
+
+    def upload_fast(self, data, flash=None):
+        self.uploads += 1
+        raw, send, erase = A.upload_plan(data, flash=flash)
+        self.flash = flash_after(self.flash, raw, send[:40] if self.fail else send)
+        if self.fail:
+            raise L.AulaError("keyboard stopped answering")
+        return len(send), len(erase), 0
+
+
+class StopAndPlay(unittest.TestCase):
+    """switch_frames: what goes to the keyboard and what is written down about it."""
+
+    def setUp(self):
+        forbid_hardware(self)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        R = self.record = A.image_record
+        for name, path in (("STATE", tmp.name), ("IMAGE", os.path.join(tmp.name, "current.bin")),
+                           ("LABEL", os.path.join(tmp.name, "current"))):
+            p = mock.patch.object(R, name, path)
+            p.start()
+            self.addCleanup(p.stop)
+        self.plain = make_bin(FULL)
+        self.d = FakeDongle(self.plain)
+        R.forget()
+        R.remember(self.plain, "image:a.gif")
+
+    def same(self, frames):
+        want = bytes([frames]) + A.white_seam(self.plain)[1:]
+        self.assertTrue(self.d.flash == want, "the keyboard holds something else")
+        self.assertTrue(self.record.read() == want, "the record says something else")
+        self.assertEqual(self.record.label(), "image:a.gif")
+
+    def test_stop_play_stop(self):
+        for play, frames in ((False, 1), (True, FULL), (False, 1)):
+            sent, erased, _ = A.switch_frames(self.d, play)
+            self.assertEqual(erased, 1)
+            self.assertLess(sent, 150)
+            self.same(frames)
+
+    def test_the_same_state_sends_nothing(self):
+        self.assertIsNone(A.switch_frames(self.d, True))
+        A.switch_frames(self.d, False)
+        self.assertIsNone(A.switch_frames(self.d, False))
+        self.assertEqual(self.d.uploads, 1)
+
+    def test_a_broken_switch_is_repaired_by_the_next_one(self):
+        for play, frames in ((False, 1), (True, FULL)):
+            self.d.fail = True
+            with self.assertRaises(L.AulaError):
+                A.switch_frames(self.d, play)
+            self.d.fail = False
+            self.assertEqual(self.record.read()[0], 0)
+            A.switch_frames(self.d, play)
+            self.same(frames)
+
+    def test_asleep_or_unknown_or_a_still_picture_sends_nothing(self):
+        self.d.asleep = True
+        with self.assertRaises(L.AulaError):
+            A.switch_frames(self.d, False)
+        self.assertTrue(self.record.read() == self.plain)
+        self.d.asleep = False
+        self.record.remember(make_bin(1), "card:X")
+        with self.assertRaises(L.AulaError):
+            A.switch_frames(self.d, False)
+        self.record.forget()
+        with self.assertRaises(L.AulaError):
+            A.switch_frames(self.d, True)
+        self.assertEqual(self.d.uploads, 0)
+
+    def test_a_card_over_a_stopped_animation_is_right(self):
+        A.switch_frames(self.d, False)
+        card = make_card(range(60, 70))
+        raw, send, _ = A.upload_plan(card, old=self.record.read())
+        self.assertTrue(flash_after(self.d.flash, raw, send)[:len(raw)] == raw)
 
 
 class Cards(unittest.TestCase):

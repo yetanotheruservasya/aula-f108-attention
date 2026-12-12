@@ -176,9 +176,9 @@ The screen's flash (SPI, 16 MB): the chip is not identified. The related Ajazz A
 PY25Q128HA, rated for 100 thousand cycles per 4 KB sector (its data sheet); for the F108 Pro this is a guess.
 
 ## Stop and start an animation without uploading it again
-Checked on our keyboard on 2026-12-12. The service does not use this: the code was part of the "animation
-while Claude works" mode and remains in the git history (commit `adfca03`: `white_seam`,
-`upload_plan(flash=…)`).
+Checked on our keyboard on 2026-12-12. The commands are `aula_24g.py stop` and `play` (`switch_frames`,
+`white_seam`); the service does not use them. The idea in plain words is in the
+[README](README.md#the-white-dot-a-heavy-animation-run-by-one-byte).
 
 - All the frames stay in flash, only their number in the header changes, the first byte of sector 0: with 1
   the picture stands still, with the full number the animation plays.
