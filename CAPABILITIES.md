@@ -1,185 +1,191 @@
-# AULA F108 Pro по 2.4G: карта возможностей
+# AULA F108 Pro over 2.4G: what it can do
 
-Источник: разбор `DeviceDriver.exe` 1.0.0.2 (приложение AULA), 2026-12-11, плюс наши проверки на
-клавиатуре. Статус: **проверено** — пробовали на клавиатуре и видели результат; **из драйвера** —
-формат взят из кода, на клавиатуру не отправляли.
+Source: analysis of `DeviceDriver.exe` 1.0.0.2 (the AULA app), 2026-12-11, plus our own checks on the
+keyboard. Status: **checked** means tried on the keyboard with the result seen; **from the driver** means
+the format comes from the code and was never sent to the keyboard.
 
-Прошивку разбирали версии 1.07 (из пакета AULA 1.0.0.3), а на нашей клавиатуре стоит 1.13. Адреса и
-имена вида `f_E13E` относятся к 1.07.
+The firmware analysed is 1.07 (from the AULA 1.0.0.3 package), while our keyboard runs 1.13. Addresses and
+names like `f_E13E` refer to 1.07.
 
-## Опасно: прочитайте, прежде чем слать своё
+## Dangerous: read before sending anything of your own
 
-| Что | Чем кончится | Откуда знаем |
+| What | What happens | How we know |
 |---|---|---|
-| Команда `1F` (Reset Keyboard) | Сотрёт все данные клавиатуры | из драйвера, не отправляли. **Не отправлять никогда** |
-| Повторить последний кусок заливки без нового заголовка | Клавиатура зависла на «99», помогла только перезагрузка | **случилось у нас** 2026-12-11 |
-| Оборвать заливку на последнем куске | Погасли полоска над стрелками и боковые ленты, помог только сброс FN+Esc | **случилось у нас**; причина (испорченная страница настроек) — вероятная |
-| Залить больше 141 кадра | Запись уйдёт за область картинки, в графику меню. Прочитать её с клавиатуры нельзя, значит, и вернуть нечем | из прошивки 1.07: предела она не проверяет. Не пробовали |
-| `07 10`, `09`, `03`, `0D` (настройки, макросы, раскладка) | Перезапишут своё целиком, а прежние значения с клавиатуры не прочитать | из драйвера, не пробовали |
-| `05 10` или заливка экрана в цикле | Каждая стирает страницы внутреннего флеша, его ресурс — от 20 тыс. циклов | из прошивки 1.07 и документации чипа |
-| `05 01` (боковая подсветка других моделей) | Здесь сработает как `05 10`: сменит и сохранит режим подсветки клавиш | из прошивки 1.07, не пробовали |
-| Прошить файл из пакета AULA 1.0.0.3 | В нём 1.07, то есть откат с 1.13. Свою прошивку заранее не сохранить: чип защищён от чтения | версии сверили, не прошивали |
-| Перебирать неизвестные коды | Прошивка отвечает эхом на всё, даже на то, чего не выполняет: понять, что произошло, нельзя | видно по коду и по ответам |
+| Command `1F` (Reset Keyboard) | Wipes all the keyboard's data | from the driver, not sent. **Never send it** |
+| Repeating the last chunk of an upload without a new header | The keyboard hung on "99", only a restart helped | **happened to us** on 2026-12-11 |
+| Cutting an upload off at its last chunk | The bar above the arrows and the side strips went dark, only an FN+Esc reset helped | **happened to us**; the cause (a corrupted settings page) is a likely one |
+| Uploading more than 141 frames | The write goes past the picture area into the menu graphics. They cannot be read from the keyboard, so there is nothing to restore them from | from firmware 1.07: it does not check the limit. Not tried |
+| `07 10`, `09`, `03`, `0D` (settings, macros, key maps) | Overwrite their part completely, and the old values cannot be read from the keyboard | from the driver, not tried |
+| `05 10` or screen uploads in a loop | Each one erases pages of the internal flash, which is rated for 20 thousand cycles at least | from firmware 1.07 and the chip's manual |
+| `05 01` (side lighting of other models) | Acts as `05 10` here: changes and saves the key lighting mode | from firmware 1.07, not tried |
+| Flashing the file from the AULA 1.0.0.3 package | It holds 1.07, a downgrade from 1.13. You cannot save your own firmware first: the chip is read-protected | versions compared, not flashed |
+| Trying unknown codes at random | The firmware echoes everything, even what it does not carry out: you cannot tell what happened | seen in the code and in the answers |
 
-Если что-то сломалось: зависшую клавиатуру перезагрузить, погасшую подсветку вернул сброс к заводским
-настройкам (держать FN+Esc; он стирает все настройки клавиатуры). Для опытов годятся `20 01`
-(заряд) и `0B` (покраска) с кодами из таблицы ниже: во флеш они не пишут.
+If something broke: restart a hung keyboard; lighting that went dark came back after a factory reset (hold
+FN+Esc; it wipes all the keyboard's settings). Safe for experiments are `20 01` (charge) and `0B` (painting)
+with the codes from the table below: they do not write to flash.
 
-## Транспорт
-- Донгл 05AC:024F, интерфейс **MI_03** (usage page FF60): отчёты по 33 байта.
-  `[0]=0 (report id) | [1..31] команда и данные | [32] = сумма байт 0..31 & 0xFF`.
-- Ответ на каждую команду — эхо: входной отчёт, у которого байты 1..3 совпадают с нашими.
-  Драйвер ждёт эхо до ~300 мс и **не переотправляет** без него.
-- Интерфейс **MI_04** (FF59, 65 байт): по нему клавиатура сама шлёт события; драйвер опрашивает его
-  каждые 200 мс.
-- Пока клавиатура спит, донгл ничего не отвечает. Разбудить её по радио нельзя, только нажатием клавиши.
+## Transport
+- Dongle 05AC:024F, interface **MI_03** (usage page FF60): 33-byte reports.
+  `[0]=0 (report id) | [1..31] command and data | [32] = sum of bytes 0..31 & 0xFF`.
+- The answer to every command is an echo: an input report whose bytes 1..3 match ours. The driver waits up
+  to ~300 ms for the echo and does **not resend** without it.
+- Interface **MI_04** (FF59, 65 bytes): the keyboard sends events of its own over it; the driver polls it
+  every 200 ms.
+- While the keyboard sleeps, the dongle answers nothing. It cannot be woken over the radio, only by a key
+  press.
 
-## Команды компьютер → клавиатура
+## Commands, computer → keyboard
 
-| Код | Что делает | Данные | Статус |
+| Code | What it does | Data | Status |
 |---|---|---|---|
-| `20 01` | Запрос заряда | ответ: байт 4 = заряд в % | **проверено** (83 %) |
-| `0C 10 00 00` | Часы на экране | `01 5A гг мм дд чч мм сс 00 дн … [18..19]=AA 55` | **проверено** |
-| `7F 03 00` | Заголовок заливки экрана | `01` (слот) + число кусков (3 байта LE) | **проверено** |
-| `80+…` | Кусок картинки | `[1]=0x80\|i>>16 [2]=i [3]=i>>8 [4..31]=28 байт` | **проверено**. Последний кусок не повторять. Подробности в разделе «Как идёт заливка экрана» |
-| `05 10 00` | Подсветка клавиш, вся клавиатура | `[4]` режим, `[5..7]` цвет R G B, `[12]` радуга 0/1, `[13]` яркость 0–5, `[14]` скорость 0–5, `[15]` направление, `[18..19]=AA 55` | **проверено**. Каждый приём сохраняется во внутренний флеш: стирание и запись страниц 0x9800 и 0x8000 (по 1 КБ), проверки «не изменилось» нет (прошивка 1.07). Не слать часто |
-| `05 10 00 80` + `14 …` | Свой цвет каждой клавиши | заголовок, затем таблица 576 байт (или 192) кусками по 28: `14 длина номер 28 байт` | из драйвера, раскладка таблицы не разобрана |
-| `07 10 00 00 01` | Функциональные настройки | `[6..8]` три флажка (блокировки Win/Alt+Tab/Alt+F4, порядок не уточнён), `[9]` fn_switch, `[10]` **сон** (0 нет, 1 = 1 мин, 2 = 5 мин, 3 = 30 мин), `[12]` время отклика клавиш, `AA 55` | из драйвера |
-| `09 длина номер` | Макросы | таблица кусками по 28 байт | из драйвера |
-| `0B 1C 00` | «Real-time Lighting»: покраска клавиш **без записи во флеш** | `[4]` код цвета для клеток, где уровень столбца выше ряда, `[5]` код для остальных, `[6]` значение ползунка (прошивка не читает), `[7..27]` уровни 21 столбца 0–6. Коды: 0 выкл, 6 белый, 7 красный, 8 оранжевый (255,127,0), 9 жёлтый (127,127,0), 10 синий, 11 зелёный; 1–3 цвет по рядам; 4–5 берут не разобранное состояние в RAM | **проверено** 2026-12-11: держится 5–10 с (50 тиков по 200 SysTick; повтор раз в 15 с мигал, нужен раз в 2 с), потом возвращается сохранённая подсветка; боковые ленты и полоска над стрелками не красятся. `Dongle.paint()` |
-| `03`/`0D` …, большая таблица | Переназначение клавиш (обычный слой / слой FN) | таблица 576 байт кусками | из драйвера, не разобрано |
-| `05 01 00 режим` | Боковая подсветка | у других моделей. В прошивке 1.07 команда `05` не читает байт [1], поэтому `05 01` = `05 10`: перезапишет режим подсветки клавиш во флеше, а ленты не тронет | из прошивки. **Не слать** |
-| `0F` | Конец полной синхронизации (её драйвер шлёт после подключения) | — | из драйвера |
-| **`1F`** | **Reset Keyboard: стирает все данные клавиатуры** | без данных | из драйвера. **НИКОГДА НЕ ОТПРАВЛЯТЬ** |
+| `20 01` | Asks for the charge | answer: byte 4 = charge in % | **checked** (83 %) |
+| `0C 10 00 00` | Clock on the screen | `01 5A yy mm dd hh mi ss 00 dow … [18..19]=AA 55` | **checked** |
+| `7F 03 00` | Header of a screen upload | `01` (slot) + number of chunks (3 bytes LE) | **checked** |
+| `80+…` | A chunk of the picture | `[1]=0x80\|i>>16 [2]=i [3]=i>>8 [4..31]=28 bytes` | **checked**. Do not repeat the last chunk. Details in "How a screen upload goes" |
+| `05 10 00` | Key lighting, the whole keyboard | `[4]` mode, `[5..7]` colour R G B, `[12]` rainbow 0/1, `[13]` brightness 0–5, `[14]` speed 0–5, `[15]` direction, `[18..19]=AA 55` | **checked**. Each one is saved to the internal flash: pages 0x9800 and 0x8000 (1 KB each) are erased and written, with no "unchanged" check (firmware 1.07). Do not send often |
+| `05 10 00 80` + `14 …` | Its own colour for every key | a header, then a table of 576 bytes (or 192) in chunks of 28: `14 length index 28 bytes` | from the driver, the table layout is not worked out |
+| `07 10 00 00 01` | Function settings | `[6..8]` three flags (locks for Win/Alt+Tab/Alt+F4, order not established), `[9]` fn_switch, `[10]` **sleep** (0 never, 1 = 1 min, 2 = 5 min, 3 = 30 min), `[12]` key response time, `AA 55` | from the driver |
+| `09 length index` | Macros | a table in chunks of 28 bytes | from the driver |
+| `0B 1C 00` | "Real-time Lighting": paints the keys **without writing to flash** | `[4]` colour code for cells whose column level is above the row, `[5]` code for the others, `[6]` the slider's value (the firmware does not read it), `[7..27]` levels of 21 columns, 0–6. Codes: 0 off, 6 white, 7 red, 8 orange (255,127,0), 9 yellow (127,127,0), 10 blue, 11 green; 1–3 colour by row; 4–5 take a RAM state we have not worked out | **checked** 2026-12-11: lasts 5–10 s (50 ticks of 200 SysTicks; repeating every 15 s flickered, every 2 s is right), then the saved lighting returns; the side strips and the bar above the arrows are not painted. `Dongle.paint()` |
+| `03`/`0D` …, a large table | Key remapping (normal layer / FN layer) | a 576-byte table in chunks | from the driver, not worked out |
+| `05 01 00 mode` | Side lighting | on other models. In firmware 1.07 the `05` command does not read byte [1], so `05 01` = `05 10`: it overwrites the key lighting mode in flash and leaves the strips alone | from the firmware. **Do not send** |
+| `0F` | End of a full sync (the driver sends it after connecting) | — | from the driver |
+| **`1F`** | **Reset Keyboard: wipes all the keyboard's data** | no data | from the driver. **NEVER SEND** |
 
-Режимы подсветки (`[4]` в `05 10`): 0 выкл, 1 Static, 2 SingleOn, 3 SingleOff, 4 Glittering,
-5 Falling, 6 Colourful, 7 Breath, 8 Spectrum, 9 Outward, 10 Scrolling, 11 Rolling, 12 Rotating,
-13 Explode, 14 Launch, 15 Ripples, 16 Flowing, 17 Pulsating, 18 Tilt, 19 Shuttle.
+Lighting modes (`[4]` in `05 10`): 0 off, 1 Static, 2 SingleOn, 3 SingleOff, 4 Glittering, 5 Falling,
+6 Colourful, 7 Breath, 8 Spectrum, 9 Outward, 10 Scrolling, 11 Rolling, 12 Rotating, 13 Explode, 14 Launch,
+15 Ripples, 16 Flowing, 17 Pulsating, 18 Tilt, 19 Shuttle.
 
-## Как идёт заливка экрана
-Адреса и поведение флеша — по прошивке 1.07, время измерено на нашей клавиатуре 2026-12-11.
+## How a screen upload goes
+Addresses and flash behaviour are from firmware 1.07, times were measured on our keyboard on 2026-12-11.
 
-- **Куда ложится.** Кусок i пишется в SPI-флеш по адресу 0x740000 + 28·i. Сектор 4 КБ стирается, когда
-  запись доходит до его первого слова; другого стирания в прошивке нет.
-- **Порядок.** Кусок с началом сектора повторно слать только до остальных кусков этого сектора, иначе
-  он их сотрёт.
-- **Скорость.** С ожиданием эха ~23 мс на кусок. Без ожидания радио пропускает ~1 пакет в 11–12 мс, пачки
-  теряются: кадр за 37 с (`upload_fast`).
-- **Что можно не слать.** Стёртая флеш = 0xFF = белый в RGB565, поэтому белые куски в стёртом секторе не
-  шлются. Сектор, где новые байты только гасят биты (текст → чёрный), можно не стирать: шлются
-  только отличающиеся куски, если среди них нет куска с началом сектора. Это считает `plan_chunks`.
-- **Цена картинки** — число 14-пиксельных кусков строк, которые задевает рисунок, а не его площадь.
-  Белый экран с иконкой 48 px — 85 кусков за 2,2 с, слово (Segoe UI Light, 44 px) — 7,4 с. На чёрном фоне
-  любой рисунок требует переписать весь стёртый сектор.
-- **Процент.** Пока идёт заливка, экран рисует index·100/count, при частичной — поверх картинки.
-- **Последний кусок** (index+1 == count) запускает фиксацию: `f_E13E` (если флаг 0x200000B9 == 0, пишет
-  23 байта настроек во внутренний флеш, страница 0x8000), перерисовку и `f_13510` (таймеры подсветки).
-  Однажды он остался без эха, мы его повторили, и клавиатура зависла (раздел «Зависание на 99 и
-  износ флеша»). С тех пор он шлётся один раз за заголовок.
-- **Заголовок** шлётся до 3 раз: один раз он остался без ответа при живой клавиатуре.
+- **Where it lands.** Chunk i is written to the SPI flash at 0x740000 + 28·i. A 4 KB sector is erased when a
+  write reaches its first word; the firmware has no other erase.
+- **Order.** The chunk with a sector's start may be sent again only before the other chunks of that sector,
+  otherwise it erases them.
+- **Speed.** Waiting for each echo, ~23 ms per chunk. Without waiting, the radio passes ~1 packet per
+  11–12 ms and bursts are lost: a frame takes 37 s (`upload_fast`).
+- **What need not be sent.** Erased flash = 0xFF = white in RGB565, so white chunks in an erased sector are
+  not sent. A sector where the new bytes only clear bits (text → black) need not be erased: only the chunks
+  that differ are sent, unless one of them holds the sector's start. `plan_chunks` works this out.
+- **The cost of a picture** is the number of 14-pixel pieces of rows that the drawing touches, not its area.
+  A white screen with a 48 px icon is 85 chunks in 2.2 s, a word (Segoe UI Light, 44 px) 7.4 s. On a black
+  background any drawing needs the whole erased sector written again.
+- **Percentage.** During an upload the screen draws index·100/count, over the picture if the upload is
+  partial.
+- **The last chunk** (index+1 == count) starts the commit: `f_E13E` (if the flag 0x200000B9 == 0, it writes
+  23 bytes of settings to the internal flash, page 0x8000), a redraw and `f_13510` (lighting timers). Once
+  it got no echo, we repeated it, and the keyboard hung (see "The hang on 99 and flash wear"). Since then
+  it is sent once per header.
+- **The header** is sent up to 3 times: once it went unanswered while the keyboard was fine.
 
-## Клавиатура → компьютер
-- Эхо на каждую команду (MI_03).
-- Ответ на `20 01` с зарядом.
-- События `05 A6 …` по MI_04:
-  - `05 A6 FF 01` / `05 A6 FE 02` — какой-то флаг состояния (драйвер по нему решает, обновлять ли
-    заряд в окне). Вероятно, связь клавиатуры с донглом; не проверено.
-  - `05 A6 N` — нажата клавиша, которой в приложении назначено действие на компьютере (запустить
-    программу, открыть сайт и т.п.). Действие выполняет само приложение. Это канал «кнопка на
-    клавиатуре → скрипт на компьютере».
-- Однажды на MI_04 пришло `0F 01 01 11` — смысл неизвестен.
+## Keyboard → computer
+- An echo for every command (MI_03).
+- The answer to `20 01` with the charge.
+- `05 A6 …` events over MI_04:
+  - `05 A6 FF 01` / `05 A6 FE 02`: some state flag (the driver uses it to decide whether to refresh the
+    charge in its window). Probably the link between keyboard and dongle; not checked.
+  - `05 A6 N`: a key was pressed that the app has assigned a computer action to (start a program, open a
+    site and so on). The app itself carries the action out. This is a "button on the keyboard → script on
+    the computer" channel.
+- `0F 01 01 11` came over MI_04 once, meaning unknown.
 
-## Чего нет
-- **Выбрать номер кадра или переключить страницу экрана** (часы ↔ картинка): таких команд нет ни по
-  проводу, ни по радио. Экран умеет только принять картинку целиком или время.
-- **Прочитать настройки** с клавиатуры: она их не отдаёт. Источник правды — база приложения.
-- **Полоска над стрелками и боковые ленты**: в прошивке 1.07 только кнопками FN (разбор 2026-12-11).
-  **На клавиатуре пользователя (1.13, 2.4G), 2026-12-11:** полоска и ленты были тёмные, и ни одно из
-  8 сочетаний ниже ничего не меняло. Помог сброс к заводским (удержание FN+Esc): сразу загорелись.
-  Вероятная причина — испорченная страница настроек 0x8000. Её переписывает последний кусок каждой
-  заливки экрана (`0x5E0C`: `bl f_E13E`), а заливка однажды зависла на 99 % и клавиатуру
-  перезагружали; полоска погасла именно после этого. После сброса на 1.13 FN+Left Shift (полоска) и
-  FN+Right Shift (ленты) работают — **проверено** пользователем; остальные сочетания из таблицы на 1.13
-  по отдельности не проверялись.
-  - **Каждая смена картинки на экране = одно стирание страницы 0x8000** (в 1.07), плюс риск испортить
-    её, если заливка оборвётся в момент записи.
-  - Что в 1.07 гасит их целиком (`f_6620` полоска, `f_e6a4` ленты), какие бы режимы ни выбирать:
-    `[0x20000041] && ![0x200000E7] && [0x20000114]==0` (то же условие проверяет вывод подсветки клавиш
-    `f_B14A`; 0xE7 сохраняется в странице 0x8000) или `[0x20000175] != 0` (откуда берётся, не найдено).
-    Полоску вдобавок гасит флаг `0x200001DD` (тоже из страницы 0x8000).
-  - Сброс в 1.07: FN+Esc → действие 0xD2 (`0x2E78`); при удержании вызывает `f_1F0C` (заводские
-    страницы настроек) и `f_B086`. Это стирает все настройки клавиатуры.
-  - Отдельного контроллера нет. Их светит сам микроконтроллер, как свободные клетки той же матрицы, что
-    и клавиши. Полоска: ряд 3, столбцы 13–16 и 20 (таблица 0x1592E). Ленты: ряд 6, столбцы 0–13
-    (0x15881 и 0x15889); левая и правая светятся одинаково.
-  - Ни одна команда с компьютера не меняет их настройки. Проверено по диспетчеру радио (0x594A) и
-    USB-разборщику; в таблицах `0B` (0x14E7D) и прямого вывода по USB (0x15481) их клеток нет.
-  - Кнопки. Что они делают на клавиатуре пользователя (1.13), **проверено** им самим 2026-12-11.
-    Рядом для сравнения метка, которую дал разбор 1.07 (сочетания взяты из 4 таблиц FN по байтам, а
-    смысл переменных — из отчёта разбора). Метки во многом не совпали с делом: верить колонке «На 1.13».
+## What it cannot do
+- **Choose a frame or switch the screen's page** (clock ↔ picture): there are no such commands, neither over
+  the cable nor over the radio. The screen only takes a whole picture or the time.
+- **Read the settings** from the keyboard: it does not give them out. The source of truth is the app's
+  database.
+- **The bar above the arrows and the side strips**: in firmware 1.07 only with FN keys (analysis of
+  2026-12-11). **On our keyboard (1.13, 2.4G), 2026-12-11:** the bar and the strips were dark, and none of
+  the 8 combinations below changed anything. A factory reset helped (holding FN+Esc): they lit up at once.
+  The likely cause is a corrupted settings page 0x8000. The last chunk of every screen upload rewrites it
+  (`0x5E0C`: `bl f_E13E`), and one upload hung at 99 % and the keyboard was restarted; the bar went dark
+  right after that. After the reset, FN+Left Shift (bar) and FN+Right Shift (strips) work on 1.13:
+  **checked** by hand. What each combination does on 1.13 is in the table below.
+  - **Every picture change on the screen = one erase of page 0x8000** (in 1.07), plus the risk of corrupting
+    it if the upload breaks off during the write.
+  - What puts them out completely in 1.07 (`f_6620` the bar, `f_e6a4` the strips), whatever mode is chosen:
+    `[0x20000041] && ![0x200000E7] && [0x20000114]==0` (the key lighting output `f_B14A` checks the same
+    condition; 0xE7 is saved in page 0x8000) or `[0x20000175] != 0` (where it comes from was not found). The
+    flag `0x200001DD` (also from page 0x8000) puts out the bar as well.
+  - Reset in 1.07: FN+Esc → action 0xD2 (`0x2E78`); held down, it calls `f_1F0C` (factory settings pages) and
+    `f_B086`. This wipes all the keyboard's settings.
+  - There is no separate controller. The microcontroller itself lights them, as spare cells of the same
+    matrix as the keys. The bar: row 3, columns 13–16 and 20 (table 0x1592E). The strips: row 6, columns
+    0–13 (0x15881 and 0x15889); left and right always light the same.
+  - No command from the computer changes their settings. Checked against the radio dispatcher (0x594A) and
+    the USB parser; their cells are not in the tables of `0B` (0x14E7D) or of direct output over USB
+    (0x15481).
+  - The keys. What they do on our keyboard (1.13), **checked** by hand on 2026-12-11. Next to it, for
+    comparison, is the label from the analysis of 1.07 (the combinations were read byte by byte from 4 FN
+    tables, the meaning of the variables comes from the analysis). Many labels did not match reality: trust
+    the "On 1.13" column.
 
-    | Сочетание | На 1.13 (наблюдение) | Метка по коду 1.07 |
+    | Combination | On 1.13 (observed) | Label from the 1.07 code |
     |---|---|---|
-    | FN+Left Shift | цвет боковых лент (со слов «меняют цвета боковых» про оба Shift) | эффект полоски |
-    | FN+Right Shift | цвет боковых лент | эффект лент |
-    | FN+/ | эффект боковых лент | цвет лент |
-    | FN+Right Alt | «какие-то эффекты» боковых лент | яркость лент |
-    | FN+Z | цвет полоски над стрелками | цвет полоски |
-    | FN+Left Alt | яркость полоски над стрелками | яркость полоски |
-    | FN+Left Ctrl | ничего | скорость полоски (в 3 из 4 таблиц яркость) |
-    | FN+Right Ctrl | ничего | ни к чему не привязан |
+    | FN+Left Shift | colour of the side strips (both Shifts were reported to change the side colours) | effect of the bar |
+    | FN+Right Shift | colour of the side strips | effect of the strips |
+    | FN+/ | effect of the side strips | colour of the strips |
+    | FN+Right Alt | "some effects" of the side strips | brightness of the strips |
+    | FN+Z | colour of the bar above the arrows | colour of the bar |
+    | FN+Left Alt | brightness of the bar above the arrows | brightness of the bar |
+    | FN+Left Ctrl | nothing | speed of the bar (brightness in 3 of the 4 tables) |
+    | FN+Right Ctrl | nothing | not assigned |
 
-    Сочетания, меняющего эффект самой полоски, среди этих 8 нет.
+    None of these 8 changes the effect of the bar itself.
 
-  - Каждое такое нажатие стирает и заново пишет страницу внутреннего флеша 0x8000 (23 байта
-    настроек, проверки «не изменилось» нет). Эту же страницу пишет каждая заливка экрана.
-    Значения по умолчанию в прошивке (0x7006 и 0x7012): эффект 0, цвет 8, яркость 5, скорость 3.
-- **Чтение флешки экрана** (графика меню и часов): команды нет, поэтому за слот картинки
-  (141 кадр) не пишем никогда.
+  - Each such key press erases and rewrites page 0x8000 of the internal flash (23 bytes of settings, no
+    "unchanged" check). Every screen upload writes the same page. Firmware defaults (0x7006 and 0x7012):
+    effect 0, colour 8, brightness 5, speed 3.
+- **Reading the screen's flash** (the menu and clock graphics): there is no command, so we never write past
+  the picture slot (141 frames).
 
-## Зависание на 99 и износ флеша
-Разбор кода прошивки 1.07, 2026-12-12. На клавиатуре пользователя 1.13: там этого не проверяли.
+## The hang on 99 and flash wear
+Analysis of the firmware 1.07 code, 2026-12-12. Our keyboard runs 1.13: this was not checked there.
 
-**Почему «последний кусок без эха».** Эхо на любую команду прошивка ставит в очередь в начале
-обработки (`0x20000150 = 1`), а отправляет главный цикл (`f_46C4`), уже после возврата из
-обработчика. Обработка последнего куска — это вся фиксация: сохранение настроек во внутренний
-флеш (`f_E13E`), перезагрузка картинки (`f_1067C`), перезапуск таймеров подсветки (`f_13510`).
-Поэтому эхо последнего куска приходит поздно. «Нет эха» не значит «кусок потерян».
+**Why "the last chunk got no echo".** The firmware queues the echo to any command at the start of handling
+(`0x20000150 = 1`), but the main loop (`f_46C4`) sends it, after the handler has returned. Handling the last
+chunk is the whole commit: saving settings to the internal flash (`f_E13E`), reloading the picture
+(`f_1067C`), restarting the lighting timers (`f_13510`). So the echo of the last chunk comes late. "No echo"
+does not mean "the chunk is lost".
 
-**Что делает повторный последний кусок.** Он обрабатывается как новый последний: рисует процент
-index·100/count = 99 поверх готовой картинки и запускает фиксацию ещё раз. Это объясняет «99» на
-экране. Почему после этого клавиатура перестала отвечать, по коду не видно. Бесконечных циклов на
-этом пути два вида: ожидание SPI и внутреннего флеша без ограничения по времени (`f_6DFC`,
-`f_136E6`) и намеренный `0x2086` после ошибки записи во внутренний флеш. Какой из них сработал,
-без отладчика не узнать; повторять это на клавиатуре нельзя.
+**What a repeated last chunk does.** It is handled as another last one: it draws the percentage
+index·100/count = 99 over the finished picture and starts the commit again. That explains the "99" on the
+screen. Why the keyboard stopped answering after that is not visible in the code. There are two kinds of
+endless loop on that path: waiting for the SPI and internal flash with no time limit (`f_6DFC`, `f_136E6`)
+and the deliberate one at `0x2086` after a write error in the internal flash. Which of them it was cannot be
+learned without a debugger, and it must not be repeated on a keyboard.
 
-**Вывод для кода.** Последний кусок ждать до 3 с и не повторять внутри одного заголовка; если эха
-нет, проверить связь (`20 01`) и послать заголовок и последний кусок заново (`Dongle._commit`).
+**What the code does about it.** It waits up to 3 s for the last chunk's echo and does not repeat the chunk
+within one header; if there is no echo, it checks the link (`20 01`) and sends the header and the last chunk
+again (`Dongle._commit`).
 
-**Износ.** Внутренний флеш SN32F290: стирание и запись страницы 1 КБ, ресурс **минимум 20 тыс.,
-типично 100 тыс. циклов** ([руководство Sonix SN32F290](https://www.sonix.com.tw/webapi/fl219244/SN32F297_V1.70_SC.pdf),
-стр. 278, таблица FLASH, строка T_EN). Если в клавиатуре клон этого чипа, цифра может быть другой.
+**Wear.** The SN32F290's internal flash is erased and written in 1 KB pages, rated for **20 thousand cycles at
+least, 100 thousand typically** ([Sonix SN32F290 manual](https://www.sonix.com.tw/webapi/fl219244/SN32F297_V1.70_SC.pdf),
+p. 278, the FLASH table, row T_EN). If the keyboard has a clone of this chip, the figure may differ.
 
-| Что | Страница | Стираний |
+| What | Page | Erases |
 |---|---|---|
-| `05 10` (сохранить подсветку) | 0x9800 и 0x8000 | по 1 на каждую команду, даже без изменений (`0x5A3C` и `0x5AE2`) |
-| Заливка экрана, последний кусок | 0x8000 | 1 на заливку (пока не прошло ~2000 тиков таймера, вторая подряд не пишет) |
-| FN-сочетания подсветки | 0x8000 | 1 на нажатие |
-| `0B` (покраска) | — | 0 |
+| `05 10` (save the lighting) | 0x9800 and 0x8000 | 1 each per command, even with no change (`0x5A3C` and `0x5AE2`) |
+| Screen upload, last chunk | 0x8000 | 1 per upload (a second one in a row does not write until ~2000 timer ticks have passed) |
+| FN lighting combinations | 0x8000 | 1 per press |
+| `0B` (painting) | — | 0 |
 
-Флеш экрана (SPI, 16 МБ): микросхема не определена. В родственной Ajazz AK820 Pro стоит Puya
-PY25Q128HA, у неё 100 тыс. циклов на сектор 4 КБ (её документация); для F108 Pro это предположение.
+The screen's flash (SPI, 16 MB): the chip is not identified. The related Ajazz AK820 Pro has a Puya
+PY25Q128HA, rated for 100 thousand cycles per 4 KB sector (its data sheet); for the F108 Pro this is a guess.
 
-## Остановить и запустить анимацию, не заливая её заново
-Проверено на нашей клавиатуре 2026-12-12. Служба этим не пользуется: код был в режиме «анимация, пока
-работает Claude» и остался в истории git (коммит `adfca03`: `white_seam`, `upload_plan(flash=…)`).
+## Stop and start an animation without uploading it again
+Checked on our keyboard on 2026-12-12. The service does not use this: the code was part of the "animation
+while Claude works" mode and remains in the git history (commit `adfca03`: `white_seam`,
+`upload_plan(flash=…)`).
 
-- Все кадры остаются во флеше, меняется только их число в заголовке, первый байт сектора 0: 1 — картинка
-  стоит, полное число — анимация идёт.
-- Запись в первый байт стирает сектор 0, значит, его надо переслать целиком. Куски по 28 байт не совпадают с
-  секторами по 4096: кусок, которым кончается сектор 0, задевает начало сектора 1 и стирает его, и так
-  цепочкой до сектора 7. Это 7 секторов, ~15 с.
-- Цепочки нет, если байты 4088–4095 белые (4 пикселя первого кадра: строка 7, x 236–239). Стёртая флеш и так
-  белая, этот кусок можно не слать: 139 кусков, один сектор, ~2 с.
-- Цена: каждое переключение стирает и страницу настроек 0x8000. Остановить и запустить — 2 стирания, то
-  есть минимальных 20 тыс. циклов хватит на ~10 тыс. раз. Для частых событий не годится.
+- All the frames stay in flash, only their number in the header changes, the first byte of sector 0: with 1
+  the picture stands still, with the full number the animation plays.
+- A write to the first byte erases sector 0, so the whole sector has to be sent again. The 28-byte chunks do
+  not line up with the 4096-byte sectors: the chunk that ends sector 0 touches the start of sector 1 and
+  erases it, and so on in a chain up to sector 7. That is 7 sectors, ~15 s.
+- There is no chain if bytes 4088–4095 are white (4 pixels of the first frame: row 7, x 236–239). Erased flash
+  is white anyway, so that chunk need not be sent: 139 chunks, one sector, ~2 s.
+- The price: each switch also erases the settings page 0x8000. Stopping and starting is 2 erases, so the
+  minimum of 20 thousand cycles is enough for ~10 thousand times. Not for frequent events.

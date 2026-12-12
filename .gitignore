@@ -11,5 +11,6 @@
 !/aula_lcd.py
 !/image_record.py
 !/autostart.ps1
+!/images/
 !/tests/
 __pycache__/

@@ -1,39 +1,46 @@
-# AULA F108 Pro: уведомления Windows → клавиши и экран
+# AULA F108 Pro: Windows notifications → keys and screen
 
-Служба для Windows. Когда приложение из вашего списка присылает уведомление, а его окно не на переднем
-плане, клавиши клавиатуры AULA F108 Pro становятся цвета внимания, а на её экране 240×135 может
-появляться название приложения (по умолчанию выключено, см. «Как устроен экран»). Внимание снимается,
-когда окно приложения выходит на передний план или его уведомления пропадают из центра уведомлений.
-Работает через 2.4G-донгл.
+<p align="center">
+  <img src="images/cat.gif" width="480" alt="Pixel-art cat in orange glasses training an ML model at a keyboard">
+  <br>
+  <em>What our keyboard's 240×135 screen plays. <a href="#put-your-own-picture-on-the-screen">Put it on yours.</a></em>
+</p>
 
-Приложения могут быть любые, до 10 штук, и служба обращается со всеми одинаково. Claude, Telegram и
-WhatsApp в `attention.json` — пример, замените их своими (см. «Подключить приложение»).
+A service for Windows. When an app from your list sends a notification while its window is not in front,
+the keys of an AULA F108 Pro keyboard turn the attention colour, and its 240×135 screen can show the app's
+name (off by default, see [How the screen works](#how-the-screen-works)). The attention ends when the app's
+window comes to the front or its notifications are gone from the notification centre. It works through the
+2.4G dongle.
 
-> **На свой страх и риск.** Проект неофициальный, с AULA не связан. Протокол восстановлен разбором
-> приложения и прошивки и проверен на одной клавиатуре: F108 Pro, прошивка 1.13, Windows 11. Заливка
-> картинок однажды подвесила её и погасила часть подсветки, поэтому по умолчанию выключена. Покраска
-> клавиш (режим по умолчанию) во флеш не пишет. **Если меняете код или шлёте свои команды, сначала
-> прочитайте «Опасно» ниже:** среди команд есть такие, что стирают все настройки клавиатуры.
+Any apps will do, up to 10, and the service treats them all alike. Claude, Telegram and WhatsApp in
+`attention.json` are an example: replace them with yours (see [Connect an app](#connect-an-app)).
 
-## Файлы
+> **At your own risk.** This is an unofficial project, not connected with AULA. The protocol was worked out
+> from the vendor's app and firmware and checked on one keyboard: F108 Pro, firmware 1.13, Windows 11.
+> Uploading pictures once hung it and put out part of its lighting, so that is off by default. Painting the
+> keys (the default mode) does not write to flash. **If you change the code or send commands of your own,
+> read [Dangerous](#dangerous) first:** some commands wipe all the keyboard's settings.
 
-| Файл | Что это |
+## Files
+
+| File | What it is |
 |---|---|
-| `attention.py` | Служба: уведомления через официальный `UserNotificationListener` (WinRT), подсветка клавиш, карточки приложений на экране |
-| `attention.json` | Настройки: список приложений, цвет внимания, `screen` (карточки на экране), шрифт и высота букв |
-| `aula_24g.py` | Протокол 2.4G-донгла: подсветка без записи во флеш (`0B`), быстрая заливка экрана (`upload_fast`, `upload_plan`, `plan_chunks`) |
-| `aula_lcd.py` | Заливка экрана по кабелю |
-| `image_record.py` | Запись о том, какая картинка сейчас на экране (`state\current.bin`): прочитать её с клавиатуры нельзя |
-| `autostart.ps1` | Автозапуск при входе в Windows (ключ `HKCU\...\Run`); `-Remove` убирает |
-| `CAPABILITIES.md` | Результаты исследования: карта команд, что проверено, что взято из кода, что опасно, износ флеша |
-| `tests/` | Проверки без клавиатуры: планы заливки на модели флеша, настройки, кто ждёт и что уходит на клавиши и экран, с поддельными донглом и кабелем |
+| `attention.py` | The service: notifications through the official `UserNotificationListener` (WinRT), key lighting, app cards on the screen |
+| `attention.json` | Settings: the list of apps, the attention colour, `screen` (cards on the screen), font and letter height |
+| `aula_24g.py` | The 2.4G dongle protocol: lighting without flash writes (`0B`), fast screen upload (`upload_fast`, `upload_plan`, `plan_chunks`) |
+| `aula_lcd.py` | Screen upload over the cable |
+| `image_record.py` | A record of the picture now on the screen (`state\current.bin`): it cannot be read back from the keyboard |
+| `autostart.ps1` | Start at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |
+| `images/cat.gif` | The cat above: 12 frames, ready to upload |
+| `CAPABILITIES.md` | Research results: the command map, what was checked, what comes from code, what is dangerous, flash wear |
+| `tests/` | Checks without a keyboard: upload plans on a model of the flash, settings, who waits and what goes to the keys and the screen, with a fake dongle and a fake cable |
 
-Хуки Claude Code больше не используются: первый вариант (`claude_screen.py`) и режим «анимация, пока
-работает Claude» убраны 12.12.2026, они есть в истории git. Если вы настраивали их по прежнему README,
-удалите из `%USERPROFILE%\.claude\settings.json` все хуки с командой `attention.py hook`: такой команды
-больше нет, и каждый вызов будет заканчиваться ошибкой.
+Claude Code hooks are no longer used: the first version (`claude_screen.py`) and the "animation while Claude
+works" mode were removed on 2026-12-12 and remain in the git history. If you set them up from an earlier
+README, delete every hook that runs `attention.py hook` from `%USERPROFILE%\.claude\settings.json`: that
+command no longer exists, so each call will end with an error.
 
-## Запуск
+## Run
 
 ```powershell
 python -m venv --system-site-packages .venv
@@ -41,104 +48,112 @@ python -m venv --system-site-packages .venv
 .venv\Scripts\pythonw.exe attention.py run
 ```
 
-`attention.py status` показывает состояние, журнал пишется в `attention.log`. Изменения в
-`attention.json` служба подхватывает сама, без перезапуска.
+`attention.py status` shows the state, the log goes to `attention.log`. The service picks up changes in
+`attention.json` by itself, no restart needed.
 
-События об уведомлениях приходят сразу только у процесса с package identity, например у Python
-из Microsoft Store. Без неё служба читает список уведомлений раз в секунду.
+Notification events arrive at once only in a process with package identity, for example Python from the
+Microsoft Store. Without it the service reads the list of notifications once a second.
 
-## Подключить приложение
+## Connect an app
 
-1. Узнайте его AUMID, то есть имя приложения в Windows. Столбец `AppID`:
+1. Find its AUMID, the app's name inside Windows. It is in the `AppID` column:
 
    ```powershell
    Get-StartApps | Where-Object Name -like '*Chrome*'
    ```
 
-2. Добавьте запись в `apps` файла `attention.json`:
+2. Add an entry to `apps` in `attention.json`:
 
    ```json
    {"name": "Chrome", "aumid": "Chrome", "rgb": [66, 133, 244]}
    ```
 
-3. Сохраните файл. Служба перечитает его за пару секунд и напишет в журнал `config: reloaded`, а если в
-   файле ошибка, то `not loaded` и причину (работать продолжат старые настройки).
+3. Save the file. The service reads it again within a couple of seconds and logs `config: reloaded`, or
+   `not loaded` and the reason if the file has a mistake (the old settings stay in force).
 
-4. Проверьте: когда придёт уведомление, клавиши загорятся, а когда откроете окно приложения, погаснут за
-   5–10 секунд, и в журнале будет `in front, not waiting`. Если окно открыто, а этой строки нет, добавьте
-   `exe`.
+4. Check it: when a notification comes, the keys light up; when you open the app's window, they go out
+   within 5–10 seconds and the log says `in front, not waiting`. If the window is open and that line is not
+   there, add `exe`.
 
-| Поле | Зачем |
+| Field | What for |
 |---|---|
-| `name` | Обязательно. Название для журнала и карточки на экране. У разных приложений должны отличаться буквы или цифры |
-| `aumid` | Обязательно. По нему служба узнаёт уведомления приложения и его окно |
-| `exe` | Имена файлов программы без папки: `["program.exe"]`. Нужно, только если Windows не сообщает AUMID её окна. Один файл можно указать только у одного приложения |
-| `rgb` | Цвет названия на карточке, по умолчанию тёмно-серый |
+| `name` | Required. The name for the log and for the card on the screen. Different apps must differ in letters or digits |
+| `aumid` | Required. The service recognises the app's notifications and its window by it |
+| `exe` | The program's file names without a folder: `["program.exe"]`. Needed only if Windows does not tell the AUMID of its window. One file can belong to one app only |
+| `rgb` | Colour of the name on the card, dark grey by default |
 
-Приложение должно присылать обычные уведомления Windows, видимые в центре уведомлений. Если оно рисует
-свои всплывающие окна, служба их не увидит.
+The app must send ordinary Windows notifications, the kind you see in the notification centre. If it draws
+pop-ups of its own, the service will not see them.
 
-## Проверка
+## Tests
 
 ```powershell
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-Около секунды, клавиатура не нужна: картинки придуманы, флеш смоделирован по правилам прошивки 1.07
-(запись в первое слово сектора стирает сектор, запись только гасит биты), а попытка открыть донгл
-или кабель роняет тест. Служба пишет файлы во временную папку, не в `state`.
+They take about a second and need no keyboard: the pictures are made up, the flash is modelled on the rules
+of firmware 1.07 (a write to a sector's first word erases the sector, a write only clears bits), and an
+attempt to open the dongle or the cable fails the test. The service writes its files to a temporary folder,
+not to `state`.
 
-## Как устроен экран
+## How the screen works
 
-Картинка хранится во флеше клавиатуры построчно и стирается секторами по 4 КБ. Стёртая флеш —
-это 0xFF, то есть белый цвет в RGB565. Поэтому карточки рисуются на белом фоне, и передаются
-только 14-пиксельные куски строк, которые задевают буквы. Время смены зависит от высоты и
-ширины названия, а не от толщины букв: «Claude» шрифтом Bahnschrift SemiLight Condensed 36 px
-появляется за ~4 с. Полная заливка кадра занимает ~33 с.
+The picture is stored in the keyboard's flash row by row and is erased in 4 KB sectors. Erased flash is
+0xFF, which is white in RGB565. That is why the cards are drawn on white, and only the 14-pixel pieces of
+rows that the letters touch are sent. The time of a change depends on the height and width of the name, not
+on how thick the letters are: "Claude" in Bahnschrift SemiLight Condensed 36 px appears in about 4 s. A
+whole frame takes about 33 s.
 
-Смена картинки по умолчанию выключена: `"screen": false` в `attention.json`. Тогда служба
-только красит клавиши, а на экране остаётся последняя залитая картинка. Причина: последний кусок
-каждой заливки заставляет клавиатуру перезаписать свою страницу настроек. Однажды заливка
-оборвалась именно там, и полоска над стрелками и боковые ленты погасли до сброса к заводским
-настройкам (удержание FN+Esc). `"screen": true` включает смену обратно: экран сразу покажет
-карточку приложения, которое ждало последним.
+Changing the picture is off by default: `"screen": false` in `attention.json`. The service then only paints
+the keys, and the screen keeps the last picture uploaded. The reason: the last chunk of every upload makes
+the keyboard rewrite its settings page. Once an upload broke off right there, and the light bar above the
+arrows and the side strips went dark until a factory reset (holding FN+Esc). `"screen": true` turns the
+changes on: the screen shows the card of the app that started waiting last, at once if one already has.
 
-Заливка начинается, только когда клавиатура отвечает по радио или подключена кабелем. Если заливка
-сорвалась, служба повторит её через 10 секунд, потом через минуту, а после третьей неудачи подряд
-только когда приложение снова начнёт ждать, и не раньше чем через 10 минут: каждая попытка изнашивает флеш.
+An upload starts only when the keyboard answers over the radio or is connected by cable. If an upload
+fails, the service tries again after 10 seconds, then after a minute, and after the third failure in a row
+only when an app starts waiting again and not sooner than in 10 minutes: every try wears the flash.
 
-Свою картинку можно залить так (по кабелю то же делает `aula_lcd.py upload`):
+### Put your own picture on the screen
+
+The cat, for example:
 
 ```powershell
-.venv\Scripts\python.exe aula_24g.py upload <файл.gif>
+.venv\Scripts\python.exe aula_24g.py upload images\cat.gif
 ```
 
-Она останется до следующей карточки. При `"screen": true` сначала остановите службу, чтобы две заливки
-не пошли одновременно. Картинку, залитую приложением AULA, служба не видит: удалите после неё
-`state\current.bin`, иначе на следующей карточке останутся куски этой картинки.
+A still picture takes about half a minute over 2.4G, the cat's 12 frames about 6.5 minutes. With the keyboard
+switched to the cable, `aula_lcd.py upload` does the same. A GIF is resized to 240×135 and may have up to 40
+frames. Do not interrupt an upload (see [Dangerous](#dangerous)).
 
-## Опасно
+The picture stays until the next card, so to keep it leave `"screen": false`. With `"screen": true` stop the
+service first, so that two uploads do not run at the same time. The service does not see a picture uploaded
+with the AULA app: delete `state\current.bin` after that, or pieces of that picture will stay on the next
+card.
 
-Чем можно испортить клавиатуру. Подробности и откуда это известно — в `CAPABILITIES.md`.
+## Dangerous
 
-- **`1F` — сброс клавиатуры.** Стирает все её данные. Не отправлять никогда.
-- **Последний кусок заливки не повторять** без нового заголовка: так наша клавиатура зависла. Ответ на
-  него приходит поздно, это не потеря. Не добавляйте туда повтор.
-- **Не обрывать заливку в конце:** после этого погасли полоска над стрелками и боковые ленты, помог
-  только сброс к заводским настройкам (держать FN+Esc).
-- **Не больше 141 кадра.** Дальше лежит графика меню, восстановить её нечем. Проверку в
-  `aula_lcd.check_bin` не убирать.
-- **`05 10` и заливку экрана не слать в цикле:** каждая изнашивает внутренний флеш.
-- **`07 10`, `09`, `03`, `0D`** перезаписывают настройки, макросы и раскладку, а прочитать прежние с
-  клавиатуры нельзя. Мы их не пробовали.
-- **Не прошивать** файлом из пакета AULA 1.0.0.3: там 1.07, старее нашей 1.13, а свою прошивку не сохранить.
-- **Не перебирать неизвестные коды:** клавиатура подтверждает любые, даже те, что не выполняет.
+Ways to break the keyboard. Details and how we know are in [CAPABILITIES.md](CAPABILITIES.md).
 
-Гарантия официального магазина [не покрывает](https://www.aulagaming.com/pages/warranty-policy)
-проблемы с драйвером и прошивкой.
+- **`1F` resets the keyboard.** It wipes all its data. Never send it.
+- **Do not repeat the last chunk of an upload** without a new header: that hung our keyboard. Its answer
+  comes late, it is not lost. Do not add a retry there.
+- **Do not cut an upload off at the end:** after that the bar above the arrows and the side strips went
+  dark, and only a factory reset helped (hold FN+Esc).
+- **No more than 141 frames.** Beyond them lie the menu graphics, and there is nothing to restore them from.
+  Do not remove the check in `aula_lcd.check_bin`.
+- **Do not send `05 10` or screen uploads in a loop:** each one wears the internal flash.
+- **`07 10`, `09`, `03`, `0D`** overwrite settings, macros and key maps, and the old ones cannot be read
+  from the keyboard. We have not tried them.
+- **Do not flash** the file from the AULA 1.0.0.3 package: it holds 1.07, older than our 1.13, and you cannot
+  save your own firmware first.
+- **Do not try unknown codes at random:** the keyboard acknowledges any code, even one it does not carry out.
 
-## Лицензия и благодарности
+The official store's warranty [does not cover](https://www.aulagaming.com/pages/warranty-policy) driver and
+firmware problems.
 
-[MIT](LICENSE). Протокол заливки по кабелю и формат картинки — из проекта
-[parsiya/f108-pro](https://github.com/parsiya/f108-pro) (тоже MIT). Приложения, драйвера и прошивки
-AULA здесь нет. Названия продуктов принадлежат их владельцам.
+## Licence and credits
+
+[MIT](LICENSE). The cable upload protocol and the picture format come from
+[parsiya/f108-pro](https://github.com/parsiya/f108-pro) (also MIT). AULA's apps, drivers and firmware are not
+included here. Product names belong to their owners.
