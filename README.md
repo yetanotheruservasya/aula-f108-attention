@@ -32,8 +32,9 @@ Any apps will do, up to 10, and the service treats them all alike. Claude, Teleg
 | `aula_lcd.py` | Screen upload over the cable |
 | `image_record.py` | A record of the picture now on the screen (`state\current.bin`): it cannot be read back from the keyboard |
 | `autostart.ps1` | Start at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |
-| `images/` | `cat.gif`, the cat above: 12 frames, ready to upload; `dot.png`, a picture for this page |
+| `images/` | `cat.gif`, the cat above: 12 frames, ready to upload; `dot.png`, a picture for this page; `layout-*.svg`, the keyboard pictures for LAYOUT.md |
 | `CAPABILITIES.md` | Research results: the command map, what was checked, what comes from code, what is dangerous, flash wear |
+| [`LAYOUT.md`](LAYOUT.md) | The default layout and every key combination, with pictures, including those missing from the manual |
 | [`RESEARCH.md`](RESEARCH.md) | Project research: how this keyboard is set up, tuned and modded, what can break it, common problems |
 | [`LINKS.md`](LINKS.md) | Useful links: other programs, custom firmware, mods, manuals and videos |
 | `tests/` | Checks without a keyboard: upload plans on a model of the flash, settings, who waits and what goes to the keys and the screen, with a fake dongle and a fake cable |
@@ -195,6 +196,7 @@ firmware problems.
 
 ## More about this keyboard
 
+[LAYOUT.md](LAYOUT.md) maps the default layout and every key combination.
 [RESEARCH.md](RESEARCH.md) is our guide to setting up, tuning and modding the F108 Pro: key combinations,
 switches, other programs, custom firmware, common problems. [LINKS.md](LINKS.md) is the same material as a list
 of links.

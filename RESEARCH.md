@@ -60,14 +60,15 @@ Tech4Gamers measured 60–70 hours with the lighting and the screen on.
 ## Key combinations and the knob
 
 The eight combinations for the side strips and the bar above the arrows were checked by hand on firmware 1.13,
-and some of them differ from the manual. Trust the right column.
+and some of them differ from the manual. Trust the right column. Every known combination, including those missing
+from the manual, are in [LAYOUT.md](LAYOUT.md).
 
 | Combination | In the [manual](https://epomaker.com/blogs/manuals/epomaker-x-aula-f108-pro-manual) | On firmware 1.13 |
 |---|---|---|
-| Fn + Tab | Lighting colour | Works |
-| Fn + `\` | Lighting effect | Works |
-| Fn + ↑ / ↓ | Lighting brightness | Works |
-| Fn + ← / → | Effect speed | Works |
+| Fn + Tab | Lighting colour | As in the manual, not checked |
+| Fn + `\` | Lighting effect | As in the manual, not checked |
+| Fn + ↑ / ↓ | Lighting brightness | As in the manual, not checked |
+| Fn + ← / → | Effect speed | As in the manual, not checked |
 | Fn + left Shift | Bar effect | Colour of the side strips |
 | Fn + left Ctrl | Bar speed | Nothing |
 | Fn + left Alt | Bar brightness | Bar brightness |
@@ -76,14 +77,14 @@ and some of them differ from the manual. Trust the right column.
 | Fn + right Ctrl | Side strip speed | Nothing |
 | Fn + right Alt | Side strip brightness | Changes the side strip effects |
 | Fn + `/` | Side strip colour | Side strip effect |
-| Fn + Win | Win lock | Works |
+| Fn + Win | Win lock | As in the manual, not checked |
 | Fn + Esc, held | Factory reset (3 s) | Works, brought back the strips that had gone dark |
 
 - **The knob.** Fn + press switches it between volume and the screen menu. If the knob's light is on, it controls
   the volume.
 - **Connection.** The mode is chosen in the screen menu. Holding the knob for 5 seconds starts pairing over
   Bluetooth or 2.4G.
-- **F1–F12 work as media keys.** Choose WIN under System: in Mac mode the F row is inverted.
+- **If F1–F12 work as media keys,** choose WIN under System: in Mac mode the F row is inverted.
 - **The bar and the side strips** are controlled only by these combinations: the stock firmware has no command
   for them from the computer.
 
