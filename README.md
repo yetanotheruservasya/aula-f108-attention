@@ -26,7 +26,7 @@ Any apps will do, up to 10, and the service treats them all alike. Claude, Teleg
 
 | Folder or file | What it is |
 |---|---|
-| [`attention/`](attention) | The service: notifications through the official `UserNotificationListener` (WinRT), key lighting, app cards on the screen |
+| [`attention/`](attention) | The service. `service.py`: the main loop, key lighting and the commands; `notifications.py`: notifications through the official `UserNotificationListener` (WinRT); `windows.py`: the app in front and the time without input; `cards.py`: app cards for the screen; `config.py`: reading and checking the settings |
 | [`attention/attention.json`](attention/attention.json) | Its settings: the list of apps, the attention colour, `screen` (cards on the screen), font and letter height |
 | [`aula/`](aula) | The keyboard itself, the service is not needed for it. `dongle.py`: the 2.4G dongle protocol, lighting without flash writes (`0B`), fast screen upload (`upload_fast`, `upload_plan`, `plan_chunks`), stopping and starting an animation (`switch_frames`, `white_seam`). `cable.py`: screen upload over the cable. `screen_record.py`: a record of the picture now on the screen, which cannot be read back from the keyboard |
 | [`scripts/autostart.ps1`](scripts/autostart.ps1) | Start the service at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |

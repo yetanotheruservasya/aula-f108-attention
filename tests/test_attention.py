@@ -10,7 +10,10 @@ from unittest import mock
 
 from helpers import A, L, forbid_hardware, make_card
 
-import attention.service as T  # noqa: E402  (helpers puts the repo on sys.path)
+import attention.cards as K  # noqa: E402  (helpers puts the repo on sys.path)
+import attention.config as C  # noqa: E402
+import attention.notifications as N  # noqa: E402
+import attention.service as T  # noqa: E402
 from aula import screen_record as R  # noqa: E402
 
 STORE = {"name": "Store app", "aumid": "Vendor.App_abc!App"}       # its process tells the aumid
@@ -27,7 +30,8 @@ class Base(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp, True)
         j = lambda *p: os.path.join(self.tmp, *p)  # noqa: E731
         for mod, paths in ((T, {"STATE": j(), "CARDS": j("cards"), "STATUS": j("status.json"),
-                                "LOCK": j("attention.lock"), "LOG": j("attention.log"), "CONFIG": j("attention.json")}),
+                                "LOCK": j("attention.lock"), "LOG": j("attention.log")}),
+                           (C, {"CONFIG": j("attention.json")}),
                            (R, {"STATE": j(), "IMAGE": j("current.bin"), "LABEL": j("current")})):
             for name, path in paths.items():
                 self.patch(mod, name, path)
@@ -38,7 +42,7 @@ class Base(unittest.TestCase):
         return p.start()
 
     def write_config(self, **over):
-        with open(T.CONFIG, "w", encoding="utf-8") as f:
+        with open(C.CONFIG, "w", encoding="utf-8") as f:
             json.dump(over, f)
 
     def log_text(self):
@@ -52,9 +56,9 @@ class Base(unittest.TestCase):
 class Config(Base):
     def test_screen_is_off_unless_asked_for(self):
         self.write_config(apps=[STORE])
-        cfg = T.load_config()
+        cfg = C.load_config()
         self.assertIs(cfg["screen"], False)
-        self.assertEqual(T.describe(cfg), "1 apps, colour orange, screen off")
+        self.assertEqual(C.describe(cfg), "1 apps, colour orange, screen off")
 
     def test_refused(self):
         for bad, words in (({"screen": "yes"}, "true or false"),
@@ -74,26 +78,26 @@ class Config(Base):
             with self.subTest(bad=bad):
                 self.write_config(**bad)
                 with self.assertRaises(SystemExit) as e:
-                    T.load_config()
+                    C.load_config()
                 self.assertIn(words, str(e.exception))
 
     def test_exe_may_be_one_name(self):
         self.write_config(apps=[dict(STORE, exe="Chrome.exe"), dict(DESKTOP, exe=["a.exe", "A.exe"])])
-        self.assertEqual([a["exe"] for a in T.load_config()["apps"]], [["chrome.exe"], ["a.exe", "a.exe"]])
+        self.assertEqual([a["exe"] for a in C.load_config()["apps"]], [["chrome.exe"], ["a.exe", "a.exe"]])
 
     def test_saved_with_a_bom(self):
-        with open(T.CONFIG, "w", encoding="utf-8-sig") as f:  # PowerShell 5.1: Set-Content -Encoding utf8
+        with open(C.CONFIG, "w", encoding="utf-8-sig") as f:  # PowerShell 5.1: Set-Content -Encoding utf8
             json.dump({"apps": [STORE]}, f)
-        self.assertEqual(len(T.load_config()["apps"]), 1)
+        self.assertEqual(len(C.load_config()["apps"]), 1)
 
     def test_missing(self):
         with self.assertRaises(SystemExit):
-            T.load_config()
+            C.load_config()
 
     def test_the_real_settings_load(self):
         """attention\\attention.json passes the same checks the service makes."""
-        self.patch(T, "CONFIG", os.path.join(os.path.dirname(T.__file__), "attention.json"))
-        T.load_config()
+        self.patch(C, "CONFIG", os.path.join(os.path.dirname(C.__file__), "attention.json"))
+        C.load_config()
 
 
 class FakeNotes:
@@ -155,14 +159,14 @@ class FakeCable:
 class ServiceBase(Base):
     def setUp(self):
         super().setUp()
-        self.patch(T, "Notifications", FakeNotes)
+        self.patch(N, "Notifications", FakeNotes)
         self.dongle = self.patch(T.dongle, "Dongle", type("Dongle", (FakeDongle,), {"paints": [], "uploads": []}))
         self.cable = self.patch(T.cable, "Keyboard", type("Cable", (FakeCable,), {"uploads": [], "plugged": False}))
         self.pictures = {"Store app": make_card(range(10, 20)), "Browser": make_card(range(25, 35)),
                          "Desktop app": make_card(range(40, 50))}
         self.now = 1_000_000.0
         self.patch(T.time, "time", lambda: self.now)
-        self.patch(T, "render_card", lambda app, cfg: (mock.Mock(), self.pictures[app["name"]]))
+        self.patch(K, "render_card", lambda app, cfg: (mock.Mock(), self.pictures[app["name"]]))
 
     def service(self, **over):
         self.write_config(**{"apps": [STORE, NAMED, DESKTOP], **over})
@@ -228,7 +232,7 @@ class AnyApp(ServiceBase):
         self.tell(s, "added", STORE)
         self.tell(s, "added", DESKTOP)
         self.write_config(apps=[dict(DESKTOP, rgb=[1, 2, 3])], colour="blue")
-        s.apply_config(T.load_config())
+        s.apply_config(C.load_config())
         self.assertEqual([w["app"].get("rgb") for w in s.waiting.values()], [[1, 2, 3]])
         self.assertEqual(s.code, A.Dongle.PAINT["blue"])
 
@@ -245,7 +249,7 @@ class AnyApp(ServiceBase):
         s = self.service(screen=True)
         self.tell(s, "added", DESKTOP)
         before = dict(vars(s))
-        self.patch(T, "render_card", mock.Mock(side_effect=OSError("cannot open resource")))  # e.g. a wrong font
+        self.patch(K, "render_card", mock.Mock(side_effect=OSError("cannot open resource")))  # e.g. a wrong font
         for bad in ({"apps": [STORE], "screen": True}, {"apps": [dict(STORE, exe=None)]}):
             self.write_config(**bad)
             s.cfg_mtime = None  # changed
@@ -260,7 +264,7 @@ class AnyApp(ServiceBase):
         s.reload_config()
         self.assertNotIn("reloaded", self.log_text())
         self.write_config(apps=[NAMED], colour="blue")
-        os.utime(T.CONFIG, (1, 1))
+        os.utime(C.CONFIG, (1, 1))
         s.reload_config()
         self.assertEqual((list(s.apps), s.code), (["Browser"], A.Dongle.PAINT["blue"]))
 
@@ -304,7 +308,7 @@ class Outputs(ServiceBase):
         self.assertEqual(self.log_text().count("not answering"), 1)
 
     def check_remembered(self, s, app):
-        name, key = app["name"], T.card_key(app)
+        name, key = app["name"], K.card_key(app)
         self.assertEqual((self.name(s.current), self.name(R.read()), R.label()), (name, name, "card:" + key))
         again = T.Service()                            # a restart knows which card is there
         self.assertEqual((again.last, self.name(again.current)), (key, name))

@@ -6,20 +6,7 @@
   .venv\\Scripts\\python.exe  -m attention cards  render every app card into state\\cards (png + bin)
   (from the repository folder; the log is state\\attention.log)
 
-attention\\attention.json names the apps, up to 10; all of them are treated alike:
-  {"colour": "orange",        the keys while something waits (aula.dongle.Dongle.PAINT, RAM only)
-   "screen": false,           true: also the app's card on the screen while it waits (wears flash, below)
-   "font": "bahnschrift.ttf", the card: the app's name on white, centred (a font in C:\\Windows\\Fonts)
-   "font_style": "SemiLight Condensed",  a named style of a variable font (optional)
-   "cap_px": 36,              height of its capital letters; a long name is made smaller to fit
-   "apps": [{"name": "Telegram", "aumid": "...", "rgb": [36, 161, 222]},
-            {"name": "My program", "aumid": "...", "exe": ["program.exe"]}]}
-   "aumid" is the app's id in Windows, its notifications carry it (PowerShell: Get-StartApps).
-   "exe": the program's file names, only for an app whose window Windows gives no aumid for (it is not a
-   Store package and does not name its windows): without it that app is not recognised in the
-   foreground. "rgb": colour of the name on the card.
-   The service reads the file again when it changes: no restart needed. A broken file is logged and
-   the old settings stay.
+attention\\attention.json holds the settings, see config.py.
 
 How it works:
   - UserNotificationListener (WinRT, the official API) reports each toast added or removed. Its
@@ -44,17 +31,13 @@ How it works:
     starts waiting.
   - No keyboard/mouse input for AWAY s: no painting and no uploads, so the keyboard can sleep.
 """
-import asyncio
-import ctypes
-import ctypes.wintypes as wt
 import json
 import msvcrt
 import os
-import queue
 import sys
 import time
-import uuid
 
+from attention import cards, config, notifications, windows
 from aula import cable, dongle, screen_record
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repository folder
@@ -63,9 +46,7 @@ CARDS = os.path.join(STATE, "cards")
 STATUS = os.path.join(STATE, "status.json")
 LOCK = os.path.join(STATE, "attention.lock")
 LOG = os.path.join(STATE, "attention.log")
-CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "attention.json")
 
-MAX_APPS = 10
 PAINT_EVERY = 2.0    # a 0B paint lasts 5-10 s
 RETRY = 1.0          # no answer: one lost echo is normal over the air, so ask again soon
 SILENT = 3.0         # no answer for this long: the keyboard is asleep, off or out of range
@@ -74,7 +55,6 @@ NOLINK = 30.0        # no dongle (and no cable): look again this often
 UPLOAD_PAUSES = (10.0, 60.0, 600.0)  # after the 1st, 2nd, 3rd and later failed upload in a row
 AWAY = 300.0         # no input on this PC for this long: leave the keyboard alone, let it sleep
 TICK = 0.25
-POLL = 1.0           # only without the NotificationChanged event
 
 PRINT = False  # also print log lines (run from a console)
 
@@ -92,263 +72,6 @@ def log(msg):
         print(line, flush=True)
 
 
-def load_config():
-    """attention.json with the defaults filled in, or SystemExit that says what is wrong with it."""
-    def need(ok, what):
-        if not ok:
-            raise SystemExit(f"attention.json: {what}")
-
-    need(os.path.exists(CONFIG), "not found, take the one from the repository as an example")
-    with open(CONFIG, encoding="utf-8-sig") as f:  # -sig: Notepad and PowerShell may put a BOM first
-        cfg = {"colour": "orange", "screen": False, "font": "segoeuil.ttf", "cap_px": 44, "apps": [], **json.load(f)}
-    colours = dongle.Dongle.PAINT
-    need(cfg["colour"] in list(colours), f'"colour" must be one of {", ".join(colours)}, not {cfg["colour"]!r}')
-    need(isinstance(cfg["screen"], bool), f'"screen" must be true or false, not {cfg["screen"]!r}')
-    apps = cfg["apps"]
-    need(isinstance(apps, list) and all(isinstance(a, dict) for a in apps), '"apps" must be a list of {...}')
-    need(len(apps) <= MAX_APPS, f"{len(apps)} apps, at most {MAX_APPS}")
-    seen = {}
-    for a in apps:
-        need(all(isinstance(a.get(k), str) and a[k] for k in ("name", "aumid")), f"every app needs a name and an aumid: {a}")
-        exe = a.get("exe", [])
-        exe = [exe] if isinstance(exe, str) else exe
-        need(isinstance(exe, list) and all(isinstance(e, str) and e and e == os.path.basename(e) for e in exe),
-             f'{a["name"]}: "exe" must be file names without a folder, like ["program.exe"], not {a.get("exe")!r}')
-        a["exe"] = [e.lower() for e in exe]
-        rgb = a.get("rgb", [0, 0, 0])
-        need(isinstance(rgb, list) and len(rgb) == 3 and all(isinstance(v, int) and 0 <= v <= 255 for v in rgb),
-             f'{a["name"]}: "rgb" must be three numbers 0..255, like [36, 161, 222], not {rgb!r}')
-        for what, v in [("name (letters and digits)", card_key(a).lower()), ("aumid", a["aumid"])] + [("exe", e) for e in a["exe"]]:
-            other = seen.setdefault((what, v), a)
-            need(other is a, f'{other["name"]!r} and {a["name"]!r} have the same {what}, they cannot be told apart: {v}')
-    return cfg
-
-
-def describe(cfg):
-    return (f"{len(cfg['apps'])} apps, colour {cfg['colour']}, screen "
-            + (f"on ({cfg['font']} {cfg['cap_px']} px)" if cfg["screen"] else "off"))
-
-
-# ------------------------------------------------------------------ foreground window
-
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-user32.GetForegroundWindow.restype = wt.HWND
-user32.GetWindowThreadProcessId.argtypes = [wt.HWND, ctypes.POINTER(wt.DWORD)]
-kernel32.OpenProcess.restype = wt.HANDLE
-kernel32.OpenProcess.argtypes = [wt.DWORD, wt.BOOL, wt.DWORD]
-kernel32.CloseHandle.argtypes = [wt.HANDLE]
-kernel32.GetApplicationUserModelId.argtypes = [wt.HANDLE, ctypes.POINTER(ctypes.c_uint32), wt.LPWSTR]
-kernel32.QueryFullProcessImageNameW.argtypes = [wt.HANDLE, wt.DWORD, wt.LPWSTR, ctypes.POINTER(wt.DWORD)]
-EnumChildProc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
-user32.EnumChildWindows.argtypes = [wt.HWND, EnumChildProc, wt.LPARAM]
-shell32 = ctypes.WinDLL("shell32")
-ole32 = ctypes.WinDLL("ole32")
-
-
-class PROPERTYKEY(ctypes.Structure):
-    _fields_ = [("fmtid", cable.GUID), ("pid", wt.DWORD)]
-
-
-class PROPVARIANT(ctypes.Structure):
-    _fields_ = [("vt", ctypes.c_ushort), ("reserved", ctypes.c_ushort * 3), ("text", ctypes.c_wchar_p), ("rest", ctypes.c_void_p)]
-
-
-def _guid(s):
-    return cable.GUID.from_buffer_copy(uuid.UUID(s).bytes_le)
-
-
-IID_IPropertyStore = _guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")
-PKEY_AppUserModel_ID = PROPERTYKEY(_guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5)
-VT_LPWSTR = 31
-shell32.SHGetPropertyStoreForWindow.restype = ctypes.c_long
-shell32.SHGetPropertyStoreForWindow.argtypes = [wt.HWND, ctypes.POINTER(cable.GUID), ctypes.POINTER(ctypes.c_void_p)]
-ole32.PropVariantClear.argtypes = [ctypes.POINTER(PROPVARIANT)]
-_GetValue = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))
-_Release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
-
-
-def window_aumid(hwnd):
-    """The AppUserModelId a program gave this window, or None. Chrome, for one, names its windows "Chrome"
-    while its process has no aumid. Two apps that run in the same program can differ only here."""
-    store = ctypes.c_void_p()
-    if shell32.SHGetPropertyStoreForWindow(hwnd, ctypes.byref(IID_IPropertyStore), ctypes.byref(store)) < 0 or not store:
-        return None
-    vtable = ctypes.cast(ctypes.cast(store, ctypes.POINTER(ctypes.c_void_p))[0], ctypes.POINTER(ctypes.c_void_p))
-    v = PROPVARIANT()
-    try:  # IPropertyStore: 2 Release, 5 GetValue
-        if _GetValue(vtable[5])(store, ctypes.byref(PKEY_AppUserModel_ID), ctypes.byref(v)) < 0:
-            return None
-        return v.text if v.vt == VT_LPWSTR else None
-    finally:
-        ole32.PropVariantClear(ctypes.byref(v))
-        _Release(vtable[2])(store)
-
-
-def _pid_of(hwnd):
-    pid = wt.DWORD()
-    user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-    return pid.value
-
-
-def _process_ids(pid):
-    """(AppUserModelId or None, exe file name in lower case or None) of a process."""
-    h = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-    if not h:
-        return None, None
-    try:
-        n = ctypes.c_uint32(512)
-        buf = ctypes.create_unicode_buffer(512)
-        aumid = buf.value if kernel32.GetApplicationUserModelId(h, ctypes.byref(n), buf) == 0 else None
-        size = wt.DWORD(1024)
-        path = ctypes.create_unicode_buffer(1024)
-        exe = os.path.basename(path.value).lower() if kernel32.QueryFullProcessImageNameW(h, 0, path, ctypes.byref(size)) else None
-        return aumid, exe
-    finally:
-        kernel32.CloseHandle(h)
-
-
-def foreground():
-    """((the window's aumid, its process's aumid), exe) of the app in front, None for what Windows does not
-    tell; a UWP app framed by ApplicationFrameHost is looked up inside."""
-    hwnd = user32.GetForegroundWindow()
-    if not hwnd:
-        return (None, None), None
-    pid = _pid_of(hwnd)
-    aumid, exe = _process_ids(pid)
-    if exe == "applicationframehost.exe":
-        found = []
-
-        def cb(child, _):
-            p = _pid_of(child)
-            if p != pid:
-                found.append(p)
-                return False
-            return True
-        user32.EnumChildWindows(hwnd, EnumChildProc(cb), 0)
-        if found:
-            aumid, exe = _process_ids(found[0])
-    return (window_aumid(hwnd), aumid), exe
-
-
-def input_idle():
-    class LASTINPUTINFO(ctypes.Structure):
-        _fields_ = [("cbSize", ctypes.c_uint), ("dwTime", ctypes.c_uint)]
-    li = LASTINPUTINFO(ctypes.sizeof(LASTINPUTINFO), 0)
-    if not user32.GetLastInputInfo(ctypes.byref(li)):
-        return 0.0
-    return ((kernel32.GetTickCount() - li.dwTime) & 0xFFFFFFFF) / 1000.0
-
-
-# ------------------------------------------------------------------ notifications
-
-class Notifications:
-    """Toasts from the official listener: events when the process has package identity, else polling.
-    changes() yields ("added" | "removed", id, aumid or None)."""
-
-    def __init__(self):
-        from winrt.windows.ui.notifications.management import (
-            UserNotificationListener, UserNotificationListenerAccessStatus)
-        self.l = UserNotificationListener.current
-        st = self.l.get_access_status()
-        if st != UserNotificationListenerAccessStatus.ALLOWED:
-            raise SystemExit(f"notification access is {st}: allow it in Settings > Privacy > Notifications")
-        self.q = queue.Queue()
-        self.known = {n_id: a for n_id, a in self._list()}  # toasts there before we started: not new
-        self.token = None
-        try:
-            self.token = self.l.add_notification_changed(self._on_change)
-            self.mode = "events"
-        except OSError as e:
-            self.mode = f"polling every {POLL:.0f} s (no events: {e})"
-        self._next_poll = 0.0
-
-    def _aumid(self, n):
-        try:
-            return n.app_info.app_user_model_id
-        except OSError:  # e.g. a desktop app without package or shortcut identity
-            return None
-
-    def _list(self):
-        from winrt.windows.ui.notifications import NotificationKinds
-
-        async def get():
-            return [(n.id, self._aumid(n)) for n in await self.l.get_notifications_async(NotificationKinds.TOAST)]
-        return asyncio.run(get())
-
-    def _on_change(self, sender, e):  # a WinRT thread
-        self.q.put((int(e.change_kind), e.user_notification_id))
-
-    def changes(self):
-        out = []
-        if self.token is None:
-            if time.time() >= self._next_poll:
-                self._next_poll = time.time() + POLL
-                now = dict(self._list())
-                out += [("added", i, a) for i, a in now.items() if i not in self.known]
-                out += [("removed", i, a) for i, a in self.known.items() if i not in now]
-                self.known = now
-            return out
-        while True:
-            try:
-                kind, n_id = self.q.get_nowait()
-            except queue.Empty:
-                return out
-            if kind == 0:  # UserNotificationChangedKind.ADDED
-                aumid = None
-                try:
-                    n = self.l.get_notification(n_id)
-                    aumid = self._aumid(n) if n is not None else None
-                except OSError:
-                    pass
-                self.known[n_id] = aumid
-                out.append(("added", n_id, aumid))
-            else:
-                out.append(("removed", n_id, self.known.pop(n_id, None)))
-
-
-# ------------------------------------------------------------------ cards
-
-def card_key(app):
-    return "".join(c if c.isalnum() else "_" for c in app["name"])
-
-
-def render_card(app, cfg):
-    """240x135 white, the app's name centred in its colour. Returns (PIL image, bin bytes)."""
-    from PIL import Image, ImageDraw, ImageFont
-    W, H, K = 240, 135, 4  # drawn 4x larger, then scaled down: smooth letters
-    path = cfg["font"] if os.path.isabs(cfg["font"]) else os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts", cfg["font"])
-    name = app["name"]
-
-    def font(sz):
-        f = ImageFont.truetype(path, int(sz))
-        if cfg.get("font_style"):
-            f.set_variation_by_name(cfg["font_style"])
-        return f
-    cap = int(cfg["cap_px"]) * K
-    size = cap * 1.45
-    for _ in range(4):  # capital letters cap_px tall, whatever the font
-        f = font(size)
-        _, ct, _, cb = f.getbbox("H")
-        size *= cap / (cb - ct)
-    while True:
-        f = font(size)
-        l, t, r, b = f.getbbox(name)
-        if r - l <= (W - 16) * K or size < 8 * K:
-            break
-        size *= 0.97
-    cl, ct, cr, cb = f.getbbox("H")
-    big = Image.new("RGB", (W * K, H * K), (255, 255, 255))
-    ImageDraw.Draw(big).text(((W * K - (r - l)) / 2 - l, H * K / 2 - (ct + cb) / 2), name, font=f,
-                             fill=tuple(app.get("rgb", (40, 40, 40))))
-    img = big.resize((W, H), Image.LANCZOS)
-    # smoothing leaves near-white pixels around the letters: make them white, each would cost a packet
-    img = img.point(lambda v: 255 if v > 235 else v)
-    return img, cable.frames_to_bin([img], [1000])
-
-
-# ------------------------------------------------------------------ the service
-
 class Service:
     def __init__(self):
         self.waiting = {}      # card_key -> {"app", "since", "ids"}
@@ -360,25 +83,25 @@ class Service:
         self.idle = False      # no input for AWAY s
         self.away = False      # ... while an app waits
         self.current = screen_record.read()  # the image now in the keyboard
-        self.cfg_mtime = os.path.getmtime(CONFIG) if os.path.exists(CONFIG) else None
-        self.apply_config(load_config())
-        self.notes = Notifications()
+        self.cfg_mtime = os.path.getmtime(config.CONFIG) if os.path.exists(config.CONFIG) else None
+        self.apply_config(config.load_config())
+        self.notes = notifications.Notifications()
         on = screen_record.label()  # the card on screen now: drawn again if the settings changed since
-        if on.startswith("card:") and any(card_key(a) == on[5:] for a in self.cfg["apps"]):
+        if on.startswith("card:") and any(cards.card_key(a) == on[5:] for a in self.cfg["apps"]):
             self.last = on[5:]
-        log(f"start: {describe(self.cfg)}, notifications by {self.notes.mode}")
+        log(f"start: {config.describe(self.cfg)}, notifications by {self.notes.mode}")
 
     def apply_config(self, cfg):
         # what a wrong setting can break comes first: then the old settings stay, all of them
         code = dongle.Dongle.PAINT[cfg["colour"]]
-        by_key = {card_key(a): a for a in cfg["apps"]}
-        cards = {k: render_card(a, cfg)[1] for k, a in by_key.items()} if cfg["screen"] else {}
+        by_key = {cards.card_key(a): a for a in cfg["apps"]}
+        bins = {k: cards.render_card(a, cfg)[1] for k, a in by_key.items()} if cfg["screen"] else {}
         self.cfg = cfg
         self.apps = {a["aumid"]: a for a in cfg["apps"]}
         self.by_exe = {e: a for a in cfg["apps"] for e in a["exe"]}
         self.code = code
         self.keep = dongle.Dongle.paint_payload(code)
-        self.cards = cards  # card_key -> bin bytes; none with "screen": false
+        self.cards = bins  # card_key -> bin bytes; none with "screen": false
         self.waiting = {k: {**w, "app": by_key[k]} for k, w in self.waiting.items() if k in by_key}
         if self.last not in by_key:
             self.last = None
@@ -388,20 +111,20 @@ class Service:
 
     def reload_config(self):
         try:
-            m = os.path.getmtime(CONFIG)
+            m = os.path.getmtime(config.CONFIG)
         except OSError:
             return
         if m == self.cfg_mtime:
             return
         self.cfg_mtime = m
         try:
-            self.apply_config(load_config())
-            log(f"config: reloaded, {describe(self.cfg)}")
+            self.apply_config(config.load_config())
+            log(f"config: reloaded, {config.describe(self.cfg)}")
         except (Exception, SystemExit) as e:
             log(f"config: not loaded, old settings kept: {e!r}")
 
     def app_of(self, aumids, exe):
-        """The app of a window, see foreground(). Its aumid says more than the file name."""
+        """The app of a window, see windows.foreground(). Its aumid says more than the file name."""
         return next((self.apps[a] for a in aumids if a in self.apps), None) or self.by_exe.get(exe)
 
     def save_status(self):
@@ -419,7 +142,7 @@ class Service:
             app = self.apps.get(aumid)
             if app is None:
                 continue
-            k = card_key(app)
+            k = cards.card_key(app)
             if kind == "added":
                 if fg_app is app:
                     log(f"{app['name']}: notification while in front, ignored")
@@ -441,7 +164,7 @@ class Service:
 
     def on_foreground(self, fg_app):
         if fg_app is not None:
-            k = card_key(fg_app)
+            k = cards.card_key(fg_app)
             if k in self.waiting:
                 del self.waiting[k]
                 log(f"{fg_app['name']}: in front, not waiting")
@@ -554,12 +277,12 @@ class Service:
         last_status = 0.0
         while True:
             try:
-                fg_app = self.app_of(*foreground())
+                fg_app = self.app_of(*windows.foreground())
                 self.on_notifications(fg_app)
                 self.on_foreground(fg_app)
             except Exception as e:  # one bad notification must not stop the service
                 log(f"inputs: {e!r}")
-            self.idle = input_idle() > AWAY
+            self.idle = windows.input_idle() > AWAY
             away = bool(self.waiting) and self.idle
             if away != self.away:
                 self.away = away
@@ -618,11 +341,11 @@ def main(argv):
         print("service:", "not running" if lk else "running")
         return 0
     if cmd == "cards":
-        cfg = load_config()
+        cfg = config.load_config()
         os.makedirs(CARDS, exist_ok=True)
         for a in cfg["apps"]:
-            k = card_key(a)
-            img, data = render_card(a, cfg)
+            k = cards.card_key(a)
+            img, data = cards.render_card(a, cfg)
             img.save(os.path.join(CARDS, k + ".png"))
             with open(os.path.join(CARDS, k + ".bin"), "wb") as f:
                 f.write(data)
