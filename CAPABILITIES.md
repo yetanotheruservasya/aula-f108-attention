@@ -143,6 +143,30 @@ Addresses and flash behaviour are from firmware 1.07, times were measured on our
 - **Reading the screen's flash** (the menu and clock graphics): there is no command, so we never write past
   the picture slot (141 frames).
 
+## FN combinations missing from the manual
+The Epomaker manual does not list these. The mode and connection keys come from the notes of
+[parsiya/f108-pro](https://github.com/parsiya/f108-pro) (`ai-docs/hid-protocol.md`), FN+B from the
+[AULA Studio](https://github.com/bacoinz/AULA-Studio) protocol notes.
+
+| Combination | What it does | Status |
+|---|---|---|
+| FN+~ | Connection: the 2.4G dongle | lights up while FN is held: **checked** |
+| FN+1 / FN+2 / FN+3 | Connection: Bluetooth 1 / 2 / 3 | from f108-pro, not tried |
+| FN+4 | Connection: USB-C cable | from f108-pro, not tried |
+| FN+Q | Device type: Android | from f108-pro, not tried |
+| FN+W | Device type: Windows | lights up red while FN is held: **checked** |
+| FN+E | Device type: Mac | from f108-pro, not tried |
+| FN+R | Device type: iOS | from f108-pro, not tried |
+| FN+B | Power mode of the bar above the arrows | from AULA Studio, not tried |
+
+**Checked on our keyboard (1.13, 2.4G, Windows), 2026-12-13:** while FN is held, W lights up red and ~ lights
+up. The firmware marks the active device type and connection, so the screen menu is not needed to see them. We
+only held FN and did not press these combinations.
+
+Pressing them changes things: FN+1–4 leave the dongle (FN+~ brings it back), and FN+E switches to Mac mode,
+where the F row becomes media keys (FN+W brings Windows back). The same settings are in the screen menu
+(Connection Method, System).
+
 ## The hang on 99 and flash wear
 Analysis of the firmware 1.07 code, 2026-12-12. Our keyboard runs 1.13: this was not checked there.
 
