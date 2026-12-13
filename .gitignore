@@ -11,3 +11,5 @@
 !/assets/
 !/tests/
 __pycache__/
+# The user's own settings; attention.example.json is the one in git
+/attention/attention.json

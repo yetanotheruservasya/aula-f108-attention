@@ -1,4 +1,5 @@
-"""The settings, attention\\attention.json. It names the apps, up to 10; all of them are treated alike:
+"""The settings, attention\\attention.json. It is the user's own and not in git: the service makes it from
+attention.example.json at first start, so an update never touches it. It names the apps, up to 10; all of them are treated alike:
   {"colour": "orange",        the keys while something waits (aula.dongle.Dongle.PAINT, RAM only)
    "screen": false,           true: also the app's card on the screen while it waits (wears flash, see service.py)
    "font": "bahnschrift.ttf", the card: the app's name on white, centred (a font in C:\\Windows\\Fonts)
@@ -15,11 +16,14 @@
 """
 import json
 import os
+import shutil
 
 from attention.cards import card_key
 from aula import dongle
 
-CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "attention.json")
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, "attention.json")
+EXAMPLE = os.path.join(HERE, "attention.example.json")  # in git
 MAX_APPS = 10
 
 
@@ -29,7 +33,7 @@ def load_config():
         if not ok:
             raise SystemExit(f"attention.json: {what}")
 
-    need(os.path.exists(CONFIG), "not found, take the one from the repository as an example")
+    need(os.path.exists(CONFIG), "not found, copy attention.example.json next to it to attention.json")
     with open(CONFIG, encoding="utf-8-sig") as f:  # -sig: Notepad and PowerShell may put a BOM first
         cfg = {"colour": "orange", "screen": False, "font": "segoeuil.ttf", "cap_px": 44, "apps": [], **json.load(f)}
     colours = dongle.Dongle.PAINT
@@ -53,6 +57,14 @@ def load_config():
             other = seen.setdefault((what, v), a)
             need(other is a, f'{other["name"]!r} and {a["name"]!r} have the same {what}, they cannot be told apart: {v}')
     return cfg
+
+
+def create_from_example():
+    """Make attention.json from attention.example.json if there is none yet. True if it made one."""
+    if os.path.exists(CONFIG) or not os.path.exists(EXAMPLE):
+        return False
+    shutil.copyfile(EXAMPLE, CONFIG)
+    return True
 
 
 def describe(cfg):

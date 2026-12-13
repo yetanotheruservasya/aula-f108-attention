@@ -14,7 +14,9 @@ window comes to the front or its notifications are gone from the notification ce
 2.4G dongle.
 
 Any apps will do, up to 10, and the service treats them all alike. Claude, Telegram and WhatsApp in
-[`attention/attention.json`](attention/attention.json) are an example: replace them with yours (see [Connect an app](#connect-an-app)).
+[`attention/attention.example.json`](attention/attention.example.json) are an example. At first start the service copies
+it to `attention\attention.json`: put your apps there (see [Connect an app](#connect-an-app)). That copy is not in git,
+so updates leave it alone.
 
 > **At your own risk.** This is an unofficial project, not connected with AULA. The protocol was worked out
 > from the vendor's app and firmware and checked on one keyboard: F108 Pro, firmware 1.13, Windows 11.
@@ -27,7 +29,7 @@ Any apps will do, up to 10, and the service treats them all alike. Claude, Teleg
 | Folder or file | What it is |
 |---|---|
 | [`attention/`](attention) | The service. `service.py`: the main loop, key lighting and the commands; `notifications.py`: notifications through the official `UserNotificationListener` (WinRT); `windows.py`: the app in front and the time without input; `cards.py`: app cards for the screen; `config.py`: reading and checking the settings |
-| [`attention/attention.json`](attention/attention.json) | Its settings: the list of apps, the attention colour, `screen` (cards on the screen), font and letter height |
+| [`attention/attention.example.json`](attention/attention.example.json) | An example of its settings: the list of apps, the attention colour, `screen` (cards on the screen), font and letter height. Your own settings are `attention\attention.json`, made from it at first start and not in git |
 | [`aula/`](aula) | The keyboard itself, the service is not needed for it. `dongle.py`: the 2.4G dongle protocol, lighting without flash writes (`0B`), fast screen upload (`upload_fast`, `upload_plan`, `plan_chunks`), stopping and starting an animation (`switch_frames`, `white_seam`). `cable.py`: screen upload over the cable. `screen_record.py`: a record of the picture now on the screen, which cannot be read back from the keyboard |
 | [`scripts/autostart.ps1`](scripts/autostart.ps1) | Start the service at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |
 | [`docs/`](docs) | What we know about the keyboard, see [below](#more-about-this-keyboard); `docs/images/`, the pictures for these pages and this one |
@@ -58,6 +60,25 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\autostart.ps1
 
 Notification events arrive at once only in a process with package identity, for example Python from the
 Microsoft Store. Without it the service reads the list of notifications once a second.
+
+### Updating from the old layout
+
+Until 2026-12-13 every file lay in the repository folder itself. To update such a copy:
+
+1. Stop the service (`pythonw.exe` in Task Manager) and copy your `attention.json` out of the repository
+   folder: the update removes it from there.
+2. Undo your changes to it, so that git can update the folder, and update:
+
+   ```powershell
+   git checkout -- attention.json
+   git pull
+   ```
+
+3. Put your copy back as `attention\attention.json`. It is not in git any more, so later updates leave it alone.
+4. Run `scripts\autostart.ps1` again, if you use it: the old autostart entry starts `attention.py`, which is
+   gone, and Windows does not say that it failed.
+5. Start the service. The log is now `state\attention.log` (the old `attention.log` stays as it was), the status
+   is `state\status.json`.
 
 ## Connect an app
 
@@ -96,10 +117,11 @@ pop-ups of its own, the service will not see them.
 .venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-They take about a second and need no keyboard: the pictures are made up, the flash is modelled on the rules
+They take a few seconds and need no keyboard: the pictures are made up, the flash is modelled on the rules
 of firmware 1.07 (a write to a sector's first word erases the sector, a write only clears bits), and an
 attempt to open the dongle or the cable fails the test. The service writes its files to a temporary folder,
-not to `state`.
+not to `state`. Two of them start the service the way the autostart does, in a separate Python,
+only to print its help.
 
 ## How the screen works
 

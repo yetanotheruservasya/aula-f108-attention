@@ -4,6 +4,8 @@ temporary folder."""
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -31,7 +33,7 @@ class Base(unittest.TestCase):
         j = lambda *p: os.path.join(self.tmp, *p)  # noqa: E731
         for mod, paths in ((T, {"STATE": j(), "CARDS": j("cards"), "STATUS": j("status.json"),
                                 "LOCK": j("attention.lock"), "LOG": j("attention.log")}),
-                           (C, {"CONFIG": j("attention.json")}),
+                           (C, {"CONFIG": j("attention.json"), "EXAMPLE": j("attention.example.json")}),
                            (R, {"STATE": j(), "IMAGE": j("current.bin"), "LABEL": j("current")})):
             for name, path in paths.items():
                 self.patch(mod, name, path)
@@ -94,10 +96,41 @@ class Config(Base):
         with self.assertRaises(SystemExit):
             C.load_config()
 
-    def test_the_real_settings_load(self):
-        """attention\\attention.json passes the same checks the service makes."""
-        self.patch(C, "CONFIG", os.path.join(os.path.dirname(C.__file__), "attention.json"))
+    def test_the_example_loads(self):
+        """attention\\attention.example.json, the settings in git, passes the same checks the service makes."""
+        self.patch(C, "CONFIG", os.path.join(os.path.dirname(C.__file__), "attention.example.json"))
         C.load_config()
+
+    def test_made_from_the_example_once(self):
+        """The first start copies the example; after that the user's file is never touched."""
+        with open(C.EXAMPLE, "w", encoding="utf-8") as f:
+            json.dump({"apps": [STORE]}, f)
+        self.assertTrue(C.create_from_example())
+        self.assertEqual([a["name"] for a in C.load_config()["apps"]], ["Store app"])
+        self.write_config(apps=[NAMED])
+        self.assertFalse(C.create_from_example())
+        self.assertEqual([a["name"] for a in C.load_config()["apps"]], ["Browser"])
+
+
+class EntryPoint(unittest.TestCase):
+    """The ways the service is started, in a fresh Python each. An unknown command only prints the help, so
+    nothing here opens the keyboard or writes to state."""
+    REPO = os.path.dirname(os.path.dirname(os.path.abspath(T.__file__)))
+
+    def start(self, *args):
+        with tempfile.TemporaryDirectory() as cwd:  # anywhere but the repository, like the autostart
+            r = subprocess.run([sys.executable, *args, "help"], cwd=cwd, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=60)
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("Attention service", r.stdout)
+        self.assertIn('"apps"', r.stdout)  # the settings are explained too
+        return r
+
+    def test_the_folder_as_the_autostart_runs_it(self):
+        self.start(os.path.join(self.REPO, "attention"))
+
+    def test_the_file_without_its_folder_on_the_path(self):
+        self.start("-P", os.path.join(self.REPO, "attention", "__main__.py"))
 
 
 class FakeNotes:

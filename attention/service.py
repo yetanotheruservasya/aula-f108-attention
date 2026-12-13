@@ -6,7 +6,7 @@
   .venv\\Scripts\\python.exe  -m attention cards  render every app card into state\\cards (png + bin)
   (from the repository folder; the log is state\\attention.log)
 
-attention\\attention.json holds the settings, see config.py.
+attention\\attention.json holds the settings (below); the first run makes it from attention.example.json.
 
 How it works:
   - UserNotificationListener (WinRT, the official API) reports each toast added or removed. Its
@@ -40,8 +40,7 @@ import time
 from attention import cards, config, notifications, windows
 from aula import cable, dongle, screen_record
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repository folder
-STATE = os.path.join(ROOT, "state")
+STATE = screen_record.STATE  # one state folder for the screen record and the service: <repository>\state
 CARDS = os.path.join(STATE, "cards")
 STATUS = os.path.join(STATE, "status.json")
 LOCK = os.path.join(STATE, "attention.lock")
@@ -322,6 +321,8 @@ def main(argv):
         global PRINT
         PRINT = sys.stdout is not None and not sys.executable.lower().endswith("pythonw.exe")
         try:
+            if config.create_from_example():
+                log("config: attention.json made from attention.example.json, put your apps there")
             Service().run()
         except KeyboardInterrupt:
             log("stop: Ctrl+C")
@@ -341,6 +342,8 @@ def main(argv):
         print("service:", "not running" if lk else "running")
         return 0
     if cmd == "cards":
+        if config.create_from_example():
+            print("attention.json made from attention.example.json")
         cfg = config.load_config()
         os.makedirs(CARDS, exist_ok=True)
         for a in cfg["apps"]:
@@ -352,6 +355,7 @@ def main(argv):
             print(k, "ok")
         return 0
     print(__doc__)
+    print(config.__doc__)
     return 1
 
 

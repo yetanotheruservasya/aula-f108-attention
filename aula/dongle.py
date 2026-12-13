@@ -9,7 +9,7 @@ Reverse engineered from DeviceDriver.exe 1.0.0.2:
           Data is the same buffer as the wired upload (256-byte header + RGB565 frames),
           padded with 0xFF to a multiple of 28.
 
-DANGEROUS, read before sending anything of your own (details and sources: CAPABILITIES.md):
+DANGEROUS, read before sending anything of your own (details and sources: docs/CAPABILITIES.md):
   - 1F is "Reset Keyboard": it wipes all the keyboard's data. Never sent by us, not implemented here.
   - The last chunk of an upload, sent again without a new header, hung our keyboard. upload_fast() and
     _commit() are built around this: do not add a retry there, and do not cut an upload off at its end.
@@ -241,7 +241,7 @@ class Dongle:
 
     def set_lighting(self, mode, rgb=(0, 0, 255), brightness=5, speed=3, direction=0, colorful=0):
         """Whole-keyboard backlight, one packet (FUN_0042b1e0). mode: 0 off, 1 Static, 7 Breath,
-        see CAPABILITIES.md. brightness and speed 0..5. colorful=1 means rainbow instead of rgb.
+        see docs/CAPABILITIES.md. brightness and speed 0..5. colorful=1 means rainbow instead of rgb.
         Overwrites the keyboard's current lighting and erases two flash pages on every call, even when
         nothing changes (firmware 1.07): for a rare change of mode, not for effects. paint() is free.
         Returns the echo or None."""
@@ -309,7 +309,7 @@ class Dongle:
         restarted by hand. Firmware 1.07 sends the echo only after it has handled the packet, and
         handling the last chunk is the whole commit (settings page, picture, backlight timers): its echo
         is late, not lost. The resent chunk was committed again and drew "99" over the picture; why the
-        keyboard then stopped is not visible in the code (CAPABILITIES.md). Without an echo the keyboard
+        keyboard then stopped is not visible in the code (docs/CAPABILITIES.md). Without an echo the keyboard
         is asked whether it is alive, and if so the header and the last chunk go once more.
         Returns (chunks sent, sectors erased, resent)."""
         raw, send, erase = upload_plan(data, old, flash)
@@ -441,7 +441,7 @@ def switch_frames(d, play):
     flash = screen_record.read()
     total = (len(flash) - L.HEADER) // L.FRAME_BYTES if flash else 0
     if total < 2:
-        raise L.AulaError("no animation on record: upload one with this script first")
+        raise L.AulaError("no animation on record: upload one with python -m aula.dongle upload <file.gif> first")
     n = total if play else 1
     if flash[0] == n:
         return None
