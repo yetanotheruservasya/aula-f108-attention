@@ -1,19 +1,13 @@
-# Only the code and the notes go into git. Runtime state, logs, generated images, the venv and
+# Only the code and the notes go into git. Runtime state and the log (state\), generated images, the venv and
 # the backups (they hold the vendor's app, driver and firmware) stay on this machine.
 /*
 !/.gitignore
 !/LICENSE
 !/README.md
-!/CAPABILITIES.md
-!/LINKS.md
-!/LAYOUT.md
-!/RESEARCH.md
-!/attention.py
-!/attention.json
-!/aula_24g.py
-!/aula_lcd.py
-!/image_record.py
-!/autostart.ps1
-!/images/
+!/attention/
+!/aula/
+!/scripts/
+!/docs/
+!/assets/
 !/tests/
 __pycache__/

@@ -9,7 +9,7 @@ AULA or Epomaker.
 
 ## Programs instead of the AULA app
 
-Run one program at a time: close the AULA app and stop `attention.py` first. Writing a key map replaces the
+Run one program at a time: close the AULA app and stop the attention service first. Writing a key map replaces the
 whole layer, and the old one cannot be read over the dongle, so write it down before you start.
 
 | Program | System | What it does | Over the dongle |
@@ -17,7 +17,7 @@ whole layer, and the old one cannot be read over the dongle, so write it down be
 | [AULA Studio](https://github.com/bacoinz/AULA-Studio) | Windows | Screen, lighting, keys, macros, light to music, profiles, sleep | everything except the screen |
 | [Keyboard Studio](https://github.com/donglover69/sonix-keyboard-studio) | Windows | The fullest set: up to 100 macros, a command line, choosing the screen's page | charge only |
 | [F108 Studio](https://github.com/utotoy/F108-pro-software) | Windows | Simple and careful: checks every write, has a reset and a key test | effects only, experimental |
-| [f108-pro](https://github.com/parsiya/f108-pro) | Windows, WSL | A command line, key maps in YAML. Many others build on its protocol, our `aula_lcd.py` too | no |
+| [f108-pro](https://github.com/parsiya/f108-pro) | Windows, WSL | A command line, key maps in YAML. Many others build on its protocol, our [`aula/cable.py`](../aula/cable.py) too | no |
 | [f108-pro, a fork](https://github.com/ScherbakovAl/f108-pro) | Linux | The same plus a web page and automatic clock sync | partly |
 | [luzes-rgb](https://github.com/AndreLuigiB/luzes-rgb) | Linux | Live animations, music, repeating the monitor's colours | effects only |
 | [aula-studio](https://github.com/sarequl/aula-studio) | macOS | GIFs and videos on the screen, lighting, keys | no |
@@ -40,7 +40,7 @@ Russian language for the AULA app: [TvoyTezka's translation](https://github.com/
 ## Custom firmware
 
 **Flashing can break the keyboard, and nobody has tested recovery from a failed flash.** It also wipes key maps,
-macros and lighting settings. Read [Dangerous](README.md#dangerous) first, and check which version your keyboard
+macros and lighting settings. Read [Dangerous](../README.md#dangerous) first, and check which version your keyboard
 runs: each project fits one version only.
 
 | Project | Based on | What it adds | Tested by its author |

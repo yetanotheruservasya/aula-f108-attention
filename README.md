@@ -1,7 +1,7 @@
 # AULA F108 Pro: Windows notifications → keys and screen
 
 <p align="center">
-  <img src="images/cat.gif" width="480" alt="Pixel-art cat in orange glasses training an ML model at a keyboard">
+  <img src="assets/cat.gif" width="480" alt="Pixel-art cat in orange glasses training an ML model at a keyboard">
   <br>
   <em>What our keyboard's 240×135 screen plays. The white dot that blinks at the top right is not a bug:
   <a href="#the-white-dot-a-heavy-animation-run-by-one-byte">it lets one byte run the whole animation</a>.</em>
@@ -14,7 +14,7 @@ window comes to the front or its notifications are gone from the notification ce
 2.4G dongle.
 
 Any apps will do, up to 10, and the service treats them all alike. Claude, Telegram and WhatsApp in
-`attention.json` are an example: replace them with yours (see [Connect an app](#connect-an-app)).
+[`attention/attention.json`](attention/attention.json) are an example: replace them with yours (see [Connect an app](#connect-an-app)).
 
 > **At your own risk.** This is an unofficial project, not connected with AULA. The protocol was worked out
 > from the vendor's app and firmware and checked on one keyboard: F108 Pro, firmware 1.13, Windows 11.
@@ -24,20 +24,16 @@ Any apps will do, up to 10, and the service treats them all alike. Claude, Teleg
 
 ## Files
 
-| File | What it is |
+| Folder or file | What it is |
 |---|---|
-| `attention.py` | The service: notifications through the official `UserNotificationListener` (WinRT), key lighting, app cards on the screen |
-| `attention.json` | Settings: the list of apps, the attention colour, `screen` (cards on the screen), font and letter height |
-| `aula_24g.py` | The 2.4G dongle protocol: lighting without flash writes (`0B`), fast screen upload (`upload_fast`, `upload_plan`, `plan_chunks`), stopping and starting an animation (`switch_frames`, `white_seam`) |
-| `aula_lcd.py` | Screen upload over the cable |
-| `image_record.py` | A record of the picture now on the screen (`state\current.bin`): it cannot be read back from the keyboard |
-| `autostart.ps1` | Start at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |
-| `images/` | `cat.gif`, the cat above: 12 frames, ready to upload; `dot.png`, a picture for this page; `layout-*.svg`, the keyboard pictures for LAYOUT.md |
-| `CAPABILITIES.md` | Research results: the command map, what was checked, what comes from code, what is dangerous, flash wear |
-| [`LAYOUT.md`](LAYOUT.md) | The default layout and every key combination, with pictures, including those missing from the manual |
-| [`RESEARCH.md`](RESEARCH.md) | Project research: how this keyboard is set up, tuned and modded, what can break it, common problems |
-| [`LINKS.md`](LINKS.md) | Useful links: other programs, custom firmware, mods, manuals and videos |
-| `tests/` | Checks without a keyboard: upload plans on a model of the flash, settings, who waits and what goes to the keys and the screen, with a fake dongle and a fake cable |
+| [`attention/`](attention) | The service: notifications through the official `UserNotificationListener` (WinRT), key lighting, app cards on the screen |
+| [`attention/attention.json`](attention/attention.json) | Its settings: the list of apps, the attention colour, `screen` (cards on the screen), font and letter height |
+| [`aula/`](aula) | The keyboard itself, the service is not needed for it. `dongle.py`: the 2.4G dongle protocol, lighting without flash writes (`0B`), fast screen upload (`upload_fast`, `upload_plan`, `plan_chunks`), stopping and starting an animation (`switch_frames`, `white_seam`). `cable.py`: screen upload over the cable. `screen_record.py`: a record of the picture now on the screen, which cannot be read back from the keyboard |
+| [`scripts/autostart.ps1`](scripts/autostart.ps1) | Start the service at Windows logon (the `HKCU\...\Run` key); `-Remove` takes it out |
+| [`docs/`](docs) | What we know about the keyboard, see [below](#more-about-this-keyboard); `docs/images/`, the pictures for these pages and this one |
+| [`assets/cat.gif`](assets/cat.gif) | The cat above: 12 frames, ready to upload |
+| [`tests/`](tests) | Checks without a keyboard: upload plans on a model of the flash, settings, who waits and what goes to the keys and the screen, with a fake dongle and a fake cable |
+| `state\` | Not in git, the service makes it: its log `attention.log`, its status, the record of the screen `current.bin` |
 
 Claude Code hooks are no longer used: the first version (`claude_screen.py`) and the "animation while Claude
 works" mode were removed on 2026-12-12 and remain in the git history. If you set them up from an earlier
@@ -49,11 +45,16 @@ command no longer exists, so each call will end with an error.
 ```powershell
 python -m venv --system-site-packages .venv
 .venv\Scripts\python.exe -m pip install pillow numpy winrt-runtime winrt-Windows.UI.Notifications.Management winrt-Windows.UI.Notifications winrt-Windows.Foundation winrt-Windows.Foundation.Collections winrt-Windows.ApplicationModel winrt-Windows.Storage.Streams
-.venv\Scripts\pythonw.exe attention.py run
+.venv\Scripts\pythonw.exe -m attention run
 ```
 
-`attention.py status` shows the state, the log goes to `attention.log`. The service picks up changes in
-`attention.json` by itself, no restart needed.
+Run the commands in the repository folder. `.venv\Scripts\python.exe -m attention status` shows the state,
+the log goes to `state\attention.log`. The service picks up changes in `attention\attention.json` by itself, no
+restart needed. To start it at Windows logon:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\autostart.ps1
+```
 
 Notification events arrive at once only in a process with package identity, for example Python from the
 Microsoft Store. Without it the service reads the list of notifications once a second.
@@ -66,7 +67,7 @@ Microsoft Store. Without it the service reads the list of notifications once a s
    Get-StartApps | Where-Object Name -like '*Chrome*'
    ```
 
-2. Add an entry to `apps` in `attention.json`:
+2. Add an entry to `apps` in `attention\attention.json`:
 
    ```json
    {"name": "Chrome", "aumid": "Chrome", "rgb": [66, 133, 244]}
@@ -108,7 +109,7 @@ rows that the letters touch are sent. The time of a change depends on the height
 on how thick the letters are: "Claude" in Bahnschrift SemiLight Condensed 36 px appears in about 4 s. A
 whole frame takes about 33 s.
 
-Changing the picture is off by default: `"screen": false` in `attention.json`. The service then only paints
+Changing the picture is off by default: `"screen": false` in `attention\attention.json`. The service then only paints
 the keys, and the screen keeps the last picture uploaded. The reason: the last chunk of every upload makes
 the keyboard rewrite its settings page. Once an upload broke off right there, and the light bar above the
 arrows and the side strips went dark until a factory reset (holding FN+Esc). `"screen": true` turns the
@@ -123,11 +124,11 @@ only when an app starts waiting again and not sooner than in 10 minutes: every t
 The cat, for example:
 
 ```powershell
-.venv\Scripts\python.exe aula_24g.py upload images\cat.gif
+.venv\Scripts\python.exe -m aula.dongle upload assets\cat.gif
 ```
 
 A still picture takes about half a minute over 2.4G, the cat's 12 frames about 6.5 minutes. With the keyboard
-switched to the cable, `aula_lcd.py upload` does the same. A GIF is resized to 240×135 and may have up to 40
+switched to the cable, `-m aula.cable upload` does the same. A GIF is resized to 240×135 and may have up to 40
 frames. Do not interrupt an upload (see [Dangerous](#dangerous)).
 
 The picture stays until the next card, so to keep it leave `"screen": false`. With `"screen": true` stop the
@@ -141,12 +142,12 @@ The cat weighs 778 KB and takes 6.5 minutes to upload over the radio. Stopping i
 2.5 seconds:
 
 ```powershell
-.venv\Scripts\python.exe aula_24g.py stop
-.venv\Scripts\python.exe aula_24g.py play
+.venv\Scripts\python.exe -m aula.dongle stop
+.venv\Scripts\python.exe -m aula.dongle play
 ```
 
 <p align="center">
-  <img src="images/dot.png" width="480" alt="The top right corner of the cat's first frame enlarged: four white pixels at the edge, outlined in orange">
+  <img src="docs/images/dot.png" width="480" alt="The top right corner of the cat's first frame enlarged: four white pixels at the edge, outlined in orange">
   <br>
   <em>The dot: 4 pixels of the first frame, row 7, at the right edge.</em>
 </p>
@@ -170,12 +171,12 @@ The cat weighs 778 KB and takes 6.5 minutes to upload over the radio. Stopping i
 | With the dot | 139 | 1 | 2.5 s |
 
 The dot need not be drawn beforehand: the first `stop` puts it into any animation uploaded with
-`aula_24g.py`. Each `stop` and `play` also makes the keyboard rewrite its settings page, like any upload, so do
-not tie them to something that happens all the time (see [flash wear](CAPABILITIES.md#the-hang-on-99-and-flash-wear)).
+`aula.dongle`. Each `stop` and `play` also makes the keyboard rewrite its settings page, like any upload, so do
+not tie them to something that happens all the time (see [flash wear](docs/CAPABILITIES.md#the-hang-on-99-and-flash-wear)).
 
 ## Dangerous
 
-Ways to break the keyboard. Details and how we know are in [CAPABILITIES.md](CAPABILITIES.md).
+Ways to break the keyboard. Details and how we know are in [CAPABILITIES.md](docs/CAPABILITIES.md).
 
 - **`1F` resets the keyboard.** It wipes all its data. Never send it.
 - **Do not repeat the last chunk of an upload** without a new header: that hung our keyboard. Its answer
@@ -183,7 +184,7 @@ Ways to break the keyboard. Details and how we know are in [CAPABILITIES.md](CAP
 - **Do not cut an upload off at the end:** after that the bar above the arrows and the side strips went
   dark, and only a factory reset helped (hold FN+Esc).
 - **No more than 141 frames.** Beyond them lie the menu graphics, and there is nothing to restore them from.
-  Do not remove the check in `aula_lcd.check_bin`.
+  Do not remove the check in `aula.cable.check_bin`.
 - **Do not send `05 10` or screen uploads in a loop:** each one wears the internal flash.
 - **`07 10`, `09`, `03`, `0D`** overwrite settings, macros and key maps, and the old ones cannot be read
   from the keyboard. We have not tried them.
@@ -196,10 +197,15 @@ firmware problems.
 
 ## More about this keyboard
 
-[LAYOUT.md](LAYOUT.md) maps the default layout and every key combination.
-[RESEARCH.md](RESEARCH.md) is our guide to setting up, tuning and modding the F108 Pro: key combinations,
-switches, other programs, custom firmware, common problems. [LINKS.md](LINKS.md) is the same material as a list
-of links.
+In [`docs/`](docs):
+
+- [LAYOUT.md](docs/LAYOUT.md): the default layout and every key combination, with pictures, including those
+  missing from the manual.
+- [RESEARCH.md](docs/RESEARCH.md): our guide to setting up, tuning and modding the F108 Pro: key combinations,
+  switches, other programs, custom firmware, common problems.
+- [LINKS.md](docs/LINKS.md): the same material as a list of links.
+- [CAPABILITIES.md](docs/CAPABILITIES.md): the protocol research: the command map, what was checked, what comes
+  from code, what is dangerous, flash wear.
 
 ## Licence and credits
 

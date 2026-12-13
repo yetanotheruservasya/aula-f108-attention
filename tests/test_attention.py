@@ -1,4 +1,4 @@
-"""attention.py without the keyboard: settings, which app waits, the keys and the cards, with fake
+"""The attention service without the keyboard: settings, which app waits, the keys and the cards, with fake
 notifications, a fake dongle and a fake cable. Every path the service writes to points into a
 temporary folder."""
 import json
@@ -10,8 +10,8 @@ from unittest import mock
 
 from helpers import A, L, forbid_hardware, make_card
 
-import attention as T  # noqa: E402  (helpers puts the repo on sys.path)
-import image_record as R  # noqa: E402
+import attention.service as T  # noqa: E402  (helpers puts the repo on sys.path)
+from aula import screen_record as R  # noqa: E402
 
 STORE = {"name": "Store app", "aumid": "Vendor.App_abc!App"}       # its process tells the aumid
 NAMED = {"name": "Browser", "aumid": "Browser"}                    # ... its window does
@@ -91,7 +91,7 @@ class Config(Base):
             T.load_config()
 
     def test_the_real_settings_load(self):
-        """attention.json next to attention.py passes the same checks the service makes."""
+        """attention\\attention.json passes the same checks the service makes."""
         self.patch(T, "CONFIG", os.path.join(os.path.dirname(T.__file__), "attention.json"))
         T.load_config()
 
@@ -156,8 +156,8 @@ class ServiceBase(Base):
     def setUp(self):
         super().setUp()
         self.patch(T, "Notifications", FakeNotes)
-        self.dongle = self.patch(T.aula_24g, "Dongle", type("Dongle", (FakeDongle,), {"paints": [], "uploads": []}))
-        self.cable = self.patch(T.aula_lcd, "Keyboard", type("Cable", (FakeCable,), {"uploads": [], "plugged": False}))
+        self.dongle = self.patch(T.dongle, "Dongle", type("Dongle", (FakeDongle,), {"paints": [], "uploads": []}))
+        self.cable = self.patch(T.cable, "Keyboard", type("Cable", (FakeCable,), {"uploads": [], "plugged": False}))
         self.pictures = {"Store app": make_card(range(10, 20)), "Browser": make_card(range(25, 35)),
                          "Desktop app": make_card(range(40, 50))}
         self.now = 1_000_000.0
@@ -395,7 +395,7 @@ class Outputs(ServiceBase):
         self.assertEqual(self.sent(), [("Desktop app", "Store app")])
 
     def test_picture_uploaded_by_hand(self):
-        """aula_24g.py upload while the service runs: the next card is sent against that picture, even if
+        """aula.dongle upload while the service runs: the next card is sent against that picture, even if
         it is the card that was there before."""
         s = self.service(screen=True)
         self.tell(s, "added", STORE)
@@ -405,7 +405,7 @@ class Outputs(ServiceBase):
         with open(path, "wb") as f:
             f.write(self.pictures["photo"])
         with mock.patch("builtins.print"):
-            self.assertEqual(A.main(["aula_24g.py", "upload", path]), 0)
+            self.assertEqual(A.main(["aula.dongle", "upload", path]), 0)
         self.assertEqual((self.name(R.read()), R.label()), ("photo", "image:photo.bin"))
         self.dongle.uploads.clear()
         self.ticks(s, 60)

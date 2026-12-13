@@ -180,7 +180,7 @@ signature.
 | [BatteryHub](https://github.com/battery-hub/battery-hub) | Windows | Charge in the tray, the F108 Pro dongle is on its list | Yes |
 
 - **Only one program works at a time.** Before you start any of them, close the AULA app and stop the notification
-  service `attention.py`.
+  service of this project.
 - **Writing a key map replaces the whole layer.** The old one cannot be read over the dongle, so write it down
   first.
 - **Russian for the AULA app:** [TvoyTezka's translation](https://github.com/TvoyTezka/aula-f108pro-russian-localization),
@@ -199,7 +199,7 @@ menu graphics, and [one owner](https://parsiya.net/blog/ai-borked-keyboard/) cou
 - **The official way.** The AULA app, the TFT Screen section, over the cable only:
   [a video guide](https://www.youtube.com/watch?v=smr050IXlok).
 - **Without the cable.** This project uploads over the dongle: a frame in 30–40 seconds, 12 frames in 6.5 minutes.
-  See [How the screen works](README.md#how-the-screen-works).
+  See [How the screen works](../README.md#how-the-screen-works).
 
 ### The clock page can be opened from the computer
 
@@ -207,14 +207,14 @@ The author of Keyboard Studio [writes](https://github.com/donglover69/sonix-keyb
 command carries a page number and switches the screen as well, and that this was checked on the F108 Pro. In that
 program it is `kbstudio time --slot N`.
 
-The dongle protocol has the same byte in the same place, and `aula_24g.py` already has it as the `slot` parameter.
+The dongle protocol has the same byte in the same place, and [`aula/dongle.py`](../aula/dongle.py) already has it as the `slot` parameter.
 We checked it on 2026-12-12 on firmware 1.13: the cat was on the screen, and the command with number 2, sent over
 the dongle, replaced it with the clock. In the code of firmware 1.07 and 1.13 this command always opens the clock
 and does not read the number. So it cannot bring the picture back: only the knob or a new upload can.
 
 ### Animation speed
 
-Authors disagree on the unit of a frame's delay. In `aula_lcd.py` and in parsiya's program it is 20 ms, while
+Authors disagree on the unit of a frame's delay. In [`aula/cable.py`](../aula/cable.py) and in parsiya's program it is 20 ms, while
 [Keyboard Studio](https://github.com/donglover69/sonix-keyboard-studio) and
 [QuotaDeck](https://github.com/guyster323/F108pro_Usage_monitor) arrived at 2 ms. If an animation runs noticeably
 faster on the keyboard than in the original GIF, the second is right.
@@ -258,7 +258,7 @@ examples.
 
 | Use | How | Needs |
 |---|---|---|
-| The keys glow orange when Claude, Telegram or WhatsApp is waiting | [This project](README.md), already works. Up to 10 apps | 2.4G |
+| The keys glow orange when Claude, Telegram or WhatsApp is waiting | [This project](../README.md), already works. Up to 10 apps | 2.4G |
 | A block of your own buttons | Assign Scroll Lock, Pause and the number pad to F13–F23 (only Keyboard Studio has F24), attach actions in AutoHotkey or PowerToys | AULA Studio |
 | Pasting templates, a series of presses with one key | A macro is stored in the keyboard itself and works without a program | AULA Studio |
 | The knob switches desktops or zoom | The knob sends ordinary "volume up" and "volume down", which AutoHotkey can catch. Volume buttons on other devices will trigger it too | 2.4G |

@@ -1,4 +1,4 @@
-"""Upload planning (aula_24g.plan_chunks, upload_plan, white_seam, switch_frames) against a simulated flash."""
+"""Upload planning (aula.dongle.plan_chunks, upload_plan, white_seam, switch_frames) against a simulated flash."""
 import os
 import tempfile
 import unittest
@@ -97,7 +97,7 @@ class StopAndPlay(unittest.TestCase):
         forbid_hardware(self)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        R = self.record = A.image_record
+        R = self.record = A.screen_record
         for name, path in (("STATE", tmp.name), ("IMAGE", os.path.join(tmp.name, "current.bin")),
                            ("LABEL", os.path.join(tmp.name, "current"))):
             p = mock.patch.object(R, name, path)

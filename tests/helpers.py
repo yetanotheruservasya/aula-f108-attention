@@ -10,10 +10,9 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if REPO not in sys.path:
     sys.path.insert(0, REPO)
 
-import aula_24g  # noqa: E402
-import aula_lcd  # noqa: E402
+from aula import cable as L  # noqa: E402
+from aula import dongle as A  # noqa: E402
 
-A, L = aula_24g, aula_lcd
 ROW = L.W * 2  # bytes in one screen row (RGB565)
 
 
@@ -40,7 +39,7 @@ def with_frames(data, n):
 
 
 def make_card(black_rows):
-    """A one-frame card like attention.py draws: white, with these rows (range) black."""
+    """A one-frame card like the service draws: white, with these rows (range) black."""
     buf = bytearray(b"\xff" * size_for(1))
     buf[0], buf[1] = 1, 50
     for r in black_rows:

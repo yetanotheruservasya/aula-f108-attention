@@ -20,10 +20,10 @@ DANGEROUS, read before sending anything of your own (details and sources: CAPABI
   - The keyboard echoes codes it does not know, so an echo proves nothing. Do not try codes at random.
 
 CLI:
-  python aula_24g.py probe
-  python aula_24g.py clock
-  python aula_24g.py upload <file.bin | file.gif>
-  python aula_24g.py stop | play     the uploaded animation stands still or runs: ~2 s, see switch_frames
+  python -m aula.dongle probe
+  python -m aula.dongle clock
+  python -m aula.dongle upload <file.bin | file.gif>
+  python -m aula.dongle stop | play   the uploaded animation stands still or runs: ~2 s, see switch_frames
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -31,8 +31,8 @@ import os
 import sys
 import time
 
-import aula_lcd as L
-import image_record
+from aula import cable as L
+from aula import screen_record
 
 VID, PID = 0x05AC, 0x024F
 UP_CMD = 0xFF60
@@ -435,10 +435,10 @@ class Dongle:
 def switch_frames(d, play):
     """Stop (frame 1 stands still) or play the animation that is on the screen. Its frames stay in flash,
     only their number in the header changes; white_seam() keeps that to one sector. Works on a picture
-    that image_record knows. Each switch also makes the keyboard rewrite its settings page, as every
+    that screen_record knows. Each switch also makes the keyboard rewrite its settings page, as every
     upload does, so not for frequent events.
     Returns upload_fast()'s result, or None when the screen is in that state already."""
-    flash = image_record.read()
+    flash = screen_record.read()
     total = (len(flash) - L.HEADER) // L.FRAME_BYTES if flash else 0
     if total < 2:
         raise L.AulaError("no animation on record: upload one with this script first")
@@ -454,16 +454,16 @@ def switch_frames(d, play):
         raise L.AulaError(f"would erase sectors {sorted(erase)}, not only the first: nothing sent")
     if d.battery() is None:
         raise L.AulaError("the keyboard does not answer (asleep or off 2.4G?): nothing sent")
-    label = image_record.label()
-    image_record.forget()
+    label = screen_record.label()
+    screen_record.forget()
     try:
         result = d.upload_fast(data, flash=flash)
     except Exception:
         # Only sector 0 was being written, and how far it got is unknown. On record as 0 frames: the next
         # switch writes the whole sector again, and a card takes such a picture for an unknown one.
-        image_record.remember(bytes([0]) + target[1:], label)
+        screen_record.remember(bytes([0]) + target[1:], label)
         raise
-    image_record.remember(target, label)
+    screen_record.remember(target, label)
     return result
 
 
@@ -488,9 +488,9 @@ def main(argv):
             print(f"  {i}/{n} chunks, {time.perf_counter() - t:.1f}s", flush=True)
 
         with Dongle() as d:
-            image_record.forget()
+            screen_record.forget()
             sent, erased, resent = d.upload_fast(data, progress=prog)
-        image_record.remember(data, "image:" + os.path.basename(path))
+        screen_record.remember(data, "image:" + os.path.basename(path))
         print(f"done: {sent} chunks in {time.perf_counter() - t:.1f}s, {erased} sectors erased, resent {resent}")
         return 0
     if cmd in ("stop", "play") and len(argv) == 2:

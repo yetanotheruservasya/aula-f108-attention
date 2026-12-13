@@ -22,7 +22,7 @@ ANSI layout, 104 keys. Apart from the keys:
 | Part | What it is |
 |---|---|
 | Knob | Volume, or moving through the screen menu. See [Knob and screen menu](#knob-and-screen-menu) |
-| Screen | 240 × 135: the clock, one picture of up to 141 frames, the settings menu. See [How the screen works](README.md#how-the-screen-works) |
+| Screen | 240 × 135: the clock, one picture of up to 141 frames, the settings menu. See [How the screen works](../README.md#how-the-screen-works) |
 | Light bar | The strip above the arrows. Only Fn combinations change it: the stock firmware takes no command for it from the computer |
 | Side strips | One on each side, always lit the same |
 | Menu key | Between Fn and right Ctrl. Opens the context menu, like a right click. The manual labels it Super, but it sends the Menu key code (0x65) |

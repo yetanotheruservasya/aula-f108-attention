@@ -1,12 +1,13 @@
 """Attention service: Windows notifications -> AULA F108 Pro keys and screen, for any app.
 
-  .venv\\Scripts\\pythonw.exe attention.py run   the service (one at a time; pythonw: no window)
-  .venv\\Scripts\\python.exe  attention.py run   the same, logging to the console too
-  .venv\\Scripts\\python.exe  attention.py status
-  .venv\\Scripts\\python.exe  attention.py cards  render every app card into state\\cards (png + bin)
+  .venv\\Scripts\\pythonw.exe -m attention run   the service (one at a time; pythonw: no window)
+  .venv\\Scripts\\python.exe  -m attention run   the same, logging to the console too
+  .venv\\Scripts\\python.exe  -m attention status
+  .venv\\Scripts\\python.exe  -m attention cards  render every app card into state\\cards (png + bin)
+  (from the repository folder; the log is state\\attention.log)
 
-attention.json names the apps, up to 10; all of them are treated alike:
-  {"colour": "orange",        the keys while something waits (aula_24g.Dongle.PAINT, RAM only)
+attention\\attention.json names the apps, up to 10; all of them are treated alike:
+  {"colour": "orange",        the keys while something waits (aula.dongle.Dongle.PAINT, RAM only)
    "screen": false,           true: also the app's card on the screen while it waits (wears flash, below)
    "font": "bahnschrift.ttf", the card: the app's name on white, centred (a font in C:\\Windows\\Fonts)
    "font_style": "SemiLight Condensed",  a named style of a variable font (optional)
@@ -31,13 +32,13 @@ How it works:
   - With "screen": true, the screen shows the card of the app that started waiting last and keeps it
     after (turned back on, it shows that card at once); nothing is
     uploaded when waiting ends. Cards are white (erased flash is white): a change sends only the
-    14-pixel pieces of rows the letters touch (aula_24g.plan_chunks), so the time grows with the
+    14-pixel pieces of rows the letters touch (aula.dongle.plan_chunks), so the time grows with the
     name's height x width and not with how thick its letters are: narrow letters are faster.
     Measured: Segoe UI Light 44 px 6.5-7.4 s, Segoe UI 36 px 5.3 s for "Claude".
     Each upload's last chunk also makes the keyboard rewrite its settings page (internal flash 0x8000,
     fw 1.07 analysis). An upload cut off there once broke the light bar and side strips until a
     factory reset (FN+Esc held), hence "screen": false by default.
-  - The card on the screen at start (image_record.py) is drawn again when the settings change.
+  - The card on the screen at start (aula.screen_record) is drawn again when the settings change.
   - An upload starts only when the keyboard answers: over the dongle, else over the cable. One that fails
     is tried again after UPLOAD_PAUSES, each try wears the flash; after the last pause only when an app
     starts waiting.
@@ -54,17 +55,15 @@ import sys
 import time
 import uuid
 
-import aula_24g
-import aula_lcd
-import image_record
+from aula import cable, dongle, screen_record
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-STATE = os.path.join(HERE, "state")
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # the repository folder
+STATE = os.path.join(ROOT, "state")
 CARDS = os.path.join(STATE, "cards")
-STATUS = os.path.join(STATE, "attention.json")
+STATUS = os.path.join(STATE, "status.json")
 LOCK = os.path.join(STATE, "attention.lock")
-LOG = os.path.join(HERE, "attention.log")
-CONFIG = os.path.join(HERE, "attention.json")
+LOG = os.path.join(STATE, "attention.log")
+CONFIG = os.path.join(os.path.dirname(os.path.abspath(__file__)), "attention.json")
 
 MAX_APPS = 10
 PAINT_EVERY = 2.0    # a 0B paint lasts 5-10 s
@@ -102,7 +101,7 @@ def load_config():
     need(os.path.exists(CONFIG), "not found, take the one from the repository as an example")
     with open(CONFIG, encoding="utf-8-sig") as f:  # -sig: Notepad and PowerShell may put a BOM first
         cfg = {"colour": "orange", "screen": False, "font": "segoeuil.ttf", "cap_px": 44, "apps": [], **json.load(f)}
-    colours = aula_24g.Dongle.PAINT
+    colours = dongle.Dongle.PAINT
     need(cfg["colour"] in list(colours), f'"colour" must be one of {", ".join(colours)}, not {cfg["colour"]!r}')
     need(isinstance(cfg["screen"], bool), f'"screen" must be true or false, not {cfg["screen"]!r}')
     apps = cfg["apps"]
@@ -148,7 +147,7 @@ ole32 = ctypes.WinDLL("ole32")
 
 
 class PROPERTYKEY(ctypes.Structure):
-    _fields_ = [("fmtid", aula_lcd.GUID), ("pid", wt.DWORD)]
+    _fields_ = [("fmtid", cable.GUID), ("pid", wt.DWORD)]
 
 
 class PROPVARIANT(ctypes.Structure):
@@ -156,14 +155,14 @@ class PROPVARIANT(ctypes.Structure):
 
 
 def _guid(s):
-    return aula_lcd.GUID.from_buffer_copy(uuid.UUID(s).bytes_le)
+    return cable.GUID.from_buffer_copy(uuid.UUID(s).bytes_le)
 
 
 IID_IPropertyStore = _guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")
 PKEY_AppUserModel_ID = PROPERTYKEY(_guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5)
 VT_LPWSTR = 31
 shell32.SHGetPropertyStoreForWindow.restype = ctypes.c_long
-shell32.SHGetPropertyStoreForWindow.argtypes = [wt.HWND, ctypes.POINTER(aula_lcd.GUID), ctypes.POINTER(ctypes.c_void_p)]
+shell32.SHGetPropertyStoreForWindow.argtypes = [wt.HWND, ctypes.POINTER(cable.GUID), ctypes.POINTER(ctypes.c_void_p)]
 ole32.PropVariantClear.argtypes = [ctypes.POINTER(PROPVARIANT)]
 _GetValue = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY), ctypes.POINTER(PROPVARIANT))
 _Release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)
@@ -345,7 +344,7 @@ def render_card(app, cfg):
     img = big.resize((W, H), Image.LANCZOS)
     # smoothing leaves near-white pixels around the letters: make them white, each would cost a packet
     img = img.point(lambda v: 255 if v > 235 else v)
-    return img, aula_lcd.frames_to_bin([img], [1000])
+    return img, cable.frames_to_bin([img], [1000])
 
 
 # ------------------------------------------------------------------ the service
@@ -360,25 +359,25 @@ class Service:
         self.asleep = False       # ... for SILENT s
         self.idle = False      # no input for AWAY s
         self.away = False      # ... while an app waits
-        self.current = image_record.read()  # the image now in the keyboard
+        self.current = screen_record.read()  # the image now in the keyboard
         self.cfg_mtime = os.path.getmtime(CONFIG) if os.path.exists(CONFIG) else None
         self.apply_config(load_config())
         self.notes = Notifications()
-        on = image_record.label()  # the card on screen now: drawn again if the settings changed since
+        on = screen_record.label()  # the card on screen now: drawn again if the settings changed since
         if on.startswith("card:") and any(card_key(a) == on[5:] for a in self.cfg["apps"]):
             self.last = on[5:]
         log(f"start: {describe(self.cfg)}, notifications by {self.notes.mode}")
 
     def apply_config(self, cfg):
         # what a wrong setting can break comes first: then the old settings stay, all of them
-        code = aula_24g.Dongle.PAINT[cfg["colour"]]
+        code = dongle.Dongle.PAINT[cfg["colour"]]
         by_key = {card_key(a): a for a in cfg["apps"]}
         cards = {k: render_card(a, cfg)[1] for k, a in by_key.items()} if cfg["screen"] else {}
         self.cfg = cfg
         self.apps = {a["aumid"]: a for a in cfg["apps"]}
         self.by_exe = {e: a for a in cfg["apps"] for e in a["exe"]}
         self.code = code
-        self.keep = aula_24g.Dongle.paint_payload(code)
+        self.keep = dongle.Dongle.paint_payload(code)
         self.cards = cards  # card_key -> bin bytes; none with "screen": false
         self.waiting = {k: {**w, "app": by_key[k]} for k, w in self.waiting.items() if k in by_key}
         if self.last not in by_key:
@@ -410,7 +409,7 @@ class Service:
               "painting": self.painting, "away": self.away,
               "notifications": self.notes.mode, "time": time.strftime("%H:%M:%S")}
         try:
-            image_record.write_atomic(STATUS, json.dumps(st, ensure_ascii=False))
+            screen_record.write_atomic(STATUS, json.dumps(st, ensure_ascii=False))
         except OSError:
             pass
 
@@ -426,7 +425,7 @@ class Service:
                     log(f"{app['name']}: notification while in front, ignored")
                     continue
                 if k not in self.waiting:
-                    self.current = image_record.read()  # somebody may have uploaded a picture by hand
+                    self.current = screen_record.read()  # somebody may have uploaded a picture by hand
                     self.gave_up = False
                 w = self.waiting.setdefault(k, {"app": app, "since": time.time(), "ids": set()})
                 w["ids"].add(n_id)
@@ -464,7 +463,7 @@ class Service:
             return
         answers = None  # None: no dongle
         try:
-            with aula_24g.Dongle(log=log) as d:
+            with dongle.Dongle(log=log) as d:
                 if self.no_dongle:
                     log("link: dongle back")
                     self.no_dongle = False
@@ -477,7 +476,7 @@ class Service:
                     self.next_paint = now + PAINT_EVERY
                 if answers and upload:
                     self.upload(card, lambda old: self.by_dongle(d, card, old))
-        except aula_lcd.NotConnected:
+        except cable.NotConnected:
             pass
         if answers:
             return
@@ -513,21 +512,21 @@ class Service:
             pages, misses = kb.upload(card)
             return f"{pages} pages by cable" + (f", {misses} not acknowledged" if misses else ""), not misses
         try:
-            with aula_lcd.Keyboard(log=log) as kb:
+            with cable.Keyboard(log=log) as kb:
                 self.upload(card, send)
             return True
-        except aula_lcd.NotConnected:
+        except cable.NotConnected:
             return False
 
     def upload(self, card, send):
         """send(old) uploads the card, old being the image now in the keyboard (None: unknown), and returns
         (words for the log, whether all of it surely arrived). A failure is logged and paused after."""
         k, t = self.last, time.time()
-        old = image_record.read()
+        old = screen_record.read()
         try:
-            image_record.forget()
+            screen_record.forget()
         except OSError as e:
-            log(f"screen: {k} card not sent, cannot write to {image_record.STATE}: {e!r}")
+            log(f"screen: {k} card not sent, cannot write to {screen_record.STATE}: {e!r}")
             self.next_upload = t + UPLOAD_PAUSES[0]
             return
         self.current = None
@@ -547,7 +546,7 @@ class Service:
         log(f"screen: {k} card in {time.time() - t:.1f}s, {how}")
         if sure:
             try:
-                image_record.remember(card, "card:" + k)
+                screen_record.remember(card, "card:" + k)
             except OSError as e:
                 log(f"screen: the card is not written down, the next one goes whole: {e!r}")
 

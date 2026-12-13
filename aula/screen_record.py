@@ -8,7 +8,7 @@ A picture set with the AULA app is not seen here: delete state\\current.bin afte
 """
 import os
 
-STATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "state")
+STATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "state")  # in the repository folder
 IMAGE = os.path.join(STATE, "current.bin")
 LABEL = os.path.join(STATE, "current")
 

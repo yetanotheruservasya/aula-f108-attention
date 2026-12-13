@@ -8,9 +8,9 @@ Buffer: 256-byte header (frame count, per-frame delay in 20 ms units, rest 0xFF)
 then RGB565 little-endian frames, padded with 0xFF to a multiple of 4096.
 
 CLI:
-  python aula_lcd.py build  <in.gif> <out.bin>
-  python aula_lcd.py upload <file.bin | file.gif>
-  python aula_lcd.py probe
+  python -m aula.cable build  <in.gif> <out.bin>
+  python -m aula.cable upload <file.bin | file.gif>
+  python -m aula.cable probe
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -18,7 +18,7 @@ import os
 import sys
 import time
 
-import image_record
+from aula import screen_record
 
 VID, PID = 0x0C45, 0x800A
 UP_CMD, UP_LCD = 0xFF13, 0xFF68
@@ -335,10 +335,10 @@ def upload_file(path, log=print):
     data = load_image(path)
     t = time.time()
     with Keyboard(log) as kb:
-        image_record.forget()
+        screen_record.forget()
         pages, misses = kb.upload(data)
     if not misses:
-        image_record.remember(data, "image:" + os.path.basename(path))
+        screen_record.remember(data, "image:" + os.path.basename(path))
     log(f"uploaded {data[0]} frame(s), {pages} pages in {time.time() - t:.1f}s, missed acks: {misses}")
 
 
